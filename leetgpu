@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""
+Local LeetGPU-style CUDA practice & benchmarking runner.
+
+Usage:
+  ./leetgpu list
+  ./leetgpu test  <problem>
+  ./leetgpu bench <problem> [--iters 50] [--warmup 10] [--flush-l2]
+  ./leetgpu run   <problem> [--iters 50] [--warmup 10] [--flush-l2]
+  ./leetgpu new   <dir_name>
+  ./leetgpu clean
+"""
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+PROBLEMS_DIR = ROOT / "problems"
+COMMON_DIR = ROOT / "common"
+BUILD_DIR = ROOT / ".build"
+
+
+def detect_gpu_arch() -> str:
+    """Detect the compute capability of GPU 0 (e.g. 'sm_90')."""
+    env_arch = os.environ.get("LEETGPU_ARCH")
+    if env_arch:
+        return env_arch
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        first = out.splitlines()[0].strip()
+        major, minor = first.split(".")
+        return f"sm_{major}{minor}"
+    except Exception:
+        return "native"
+
+
+def get_problem_dirs() -> list[Path]:
+    if not PROBLEMS_DIR.exists():
+        return []
+    return sorted(
+        p for p in PROBLEMS_DIR.iterdir()
+        if p.is_dir() and (p / "solution.cu").exists() and (p / "test.cu").exists()
+    )
+
+
+def parse_readme_meta(readme_path: Path) -> tuple[str, str]:
+    title = readme_path.parent.name
+    difficulty = "-"
+    if not readme_path.exists():
+        return title, difficulty
+    text = readme_path.read_text(encoding="utf-8", errors="ignore")
+    for line in text.splitlines():
+        if line.startswith("# "):
+            title = line[2:].strip()
+            break
+    m = re.search(r"\*\*Difficulty:\*\*\s*([^\n|]+)", text)
+    if m:
+        difficulty = m.group(1).strip()
+    return title, difficulty
+
+
+def resolve_problem(query: str) -> Path:
+    problems = get_problem_dirs()
+    # Exact match
+    for p in problems:
+        if p.name == query:
+            return p
+    # Prefix match (e.g. "01" or "01_vec")
+    matches = [p for p in problems if p.name.startswith(query)]
+    if len(matches) == 1:
+        return matches[0]
+    # Substring match (case-insensitive)
+    q = query.lower()
+    matches = [p for p in problems if q in p.name.lower()]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        names = ", ".join(p.name for p in matches)
+        sys.exit(f"Ambiguous problem '{query}'. Matches: {names}")
+    available = "\n  ".join(p.name for p in problems)
+    sys.exit(f"Problem '{query}' not found.\nAvailable problems:\n  {available}")
+
+
+def compile_problem(problem_dir: Path, extra_nvcc_flags: list[str] | None = None) -> Path:
+    BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    bin_path = BUILD_DIR / problem_dir.name
+    arch = detect_gpu_arch()
+    cmd = [
+        "nvcc",
+        "-O3",
+        "-std=c++17",
+        f"-arch={arch}",
+        f"-I{COMMON_DIR}",
+        str(problem_dir / "solution.cu"),
+        str(problem_dir / "test.cu"),
+        "-o",
+        str(bin_path),
+    ]
+    if extra_nvcc_flags:
+        cmd.extend(extra_nvcc_flags)
+
+    print(f"[build] {' '.join(cmd)}")
+    proc = subprocess.run(cmd)
+    if proc.returncode != 0:
+        sys.exit(proc.returncode)
+    return bin_path
+
+
+def cmd_list(_args: argparse.Namespace) -> None:
+    problems = get_problem_dirs()
+    if not problems:
+        print("No problems found in problems/.")
+        return
+    print(f"{'Folder':<28} {'Difficulty':<10} {'Title'}")
+    print("-" * 72)
+    for p in problems:
+        title, diff = parse_readme_meta(p / "README.md")
+        print(f"{p.name:<28} {diff:<10} {title}")
+
+
+def cmd_exec(args: argparse.Namespace, mode: str) -> None:
+    problem_dir = resolve_problem(args.problem)
+    extra_flags = args.nvcc_flag or []
+    bin_path = compile_problem(problem_dir, extra_flags)
+
+    run_cmd = [str(bin_path)]
+    if mode == "test":
+        run_cmd.append("--test")
+    elif mode == "bench":
+        if not args.no_check:
+            run_cmd.append("--all")
+        else:
+            run_cmd.append("--bench")
+    elif mode == "run":
+        run_cmd.append("--all")
+
+    if hasattr(args, "iters") and args.iters is not None:
+        run_cmd.extend(["--iters", str(args.iters)])
+    if hasattr(args, "warmup") and args.warmup is not None:
+        run_cmd.extend(["--warmup", str(args.warmup)])
+    if hasattr(args, "flush_l2") and args.flush_l2:
+        run_cmd.append("--flush-l2")
+
+    print(f"[run]   {' '.join(run_cmd)}\n")
+    proc = subprocess.run(run_cmd)
+    sys.exit(proc.returncode)
+
+
+def cmd_new(args: argparse.Namespace) -> None:
+    name = args.name
+    target = PROBLEMS_DIR / name
+    if target.exists():
+        sys.exit(f"Directory already exists: {target}")
+    target.mkdir(parents=True)
+
+    title = " ".join(w.capitalize() for w in re.sub(r"^\d+_", "", name).split("_"))
+
+    (target / "README.md").write_text(
+        f"""# {title}
+
+**Difficulty:** Medium
+
+## Problem Description
+
+Describe the CUDA kernel problem here.
+
+## Function Signature
+
+```cuda
+// input, output are device pointers
+extern "C" void solve(const float* input, float* output, int N);
+```
+
+## Constraints
+
+- `1 <= N <= 100,000,000`
+- All pointers are already allocated on the GPU (device pointers).
+""",
+        encoding="utf-8",
+    )
+
+    (target / "solution.cu").write_text(
+        """#include <cuda_runtime.h>
+
+__global__ void solve_kernel(const float* input, float* output, int N) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < N) {
+        output[idx] = input[idx];
+    }
+}
+
+// input, output are device pointers
+extern "C" void solve(const float* input, float* output, int N) {
+    int threadsPerBlock = 256;
+    int blocksPerGrid = (N + threadsPerBlock - 1) / threadsPerBlock;
+    solve_kernel<<<blocksPerGrid, threadsPerBlock>>>(input, output, N);
+    cudaDeviceSynchronize();
+}
+""",
+        encoding="utf-8",
+    )
+
+    (target / "test.cu").write_text(
+        f"""#include "harness.h"
+
+extern "C" void solve(const float* input, float* output, int N);
+
+static void ref_solve(const std::vector<float>& input, std::vector<float>& output) {{
+    output = input;
+}}
+
+static bool run_case(const std::string& name, int N, uint32_t seed) {{
+    std::vector<float> h_in(N), h_out(N, 0.0f), h_ref(N, 0.0f);
+    leetgpu::fill_random(h_in, -10.0f, 10.0f, seed);
+    ref_solve(h_in, h_ref);
+
+    float *d_in = nullptr, *d_out = nullptr;
+    CUDA_CHECK(cudaMalloc(&d_in, sizeof(float) * N));
+    CUDA_CHECK(cudaMalloc(&d_out, sizeof(float) * N));
+    CUDA_CHECK(cudaMemcpy(d_in, h_in.data(), sizeof(float) * N, cudaMemcpyHostToDevice));
+
+    solve(d_in, d_out, N);
+    CUDA_CHECK(cudaDeviceSynchronize());
+    CUDA_CHECK(cudaGetLastError());
+
+    CUDA_CHECK(cudaMemcpy(h_out.data(), d_out, sizeof(float) * N, cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaFree(d_in));
+    CUDA_CHECK(cudaFree(d_out));
+
+    return leetgpu::report_test(name, h_out.data(), h_ref.data(), N);
+}}
+
+static void run_bench_case(const std::string& name, int N, const leetgpu::RunConfig& cfg) {{
+    std::vector<float> h_in(N);
+    leetgpu::fill_random(h_in, -1.0f, 1.0f, 123);
+
+    float *d_in = nullptr, *d_out = nullptr;
+    CUDA_CHECK(cudaMalloc(&d_in, sizeof(float) * N));
+    CUDA_CHECK(cudaMalloc(&d_out, sizeof(float) * N));
+    CUDA_CHECK(cudaMemcpy(d_in, h_in.data(), sizeof(float) * N, cudaMemcpyHostToDevice));
+
+    double bytes = 2.0 * sizeof(float) * N;
+    leetgpu::run_benchmark(name, [&]() {{ solve(d_in, d_out, N); }}, cfg, bytes, 0.0);
+
+    CUDA_CHECK(cudaFree(d_in));
+    CUDA_CHECK(cudaFree(d_out));
+}}
+
+int main(int argc, char** argv) {{
+    auto cfg = leetgpu::parse_args(argc, argv);
+    leetgpu::print_device_info();
+
+    bool all_ok = true;
+    if (cfg.run_test) {{
+        printf("\\n=== Correctness Tests ({title}) ===\\n");
+        all_ok &= run_case("N=1", 1, 1);
+        all_ok &= run_case("N=257", 257, 2);
+        all_ok &= run_case("N=100000", 100000, 3);
+        if (!all_ok) {{
+            printf("\\nSome tests FAILED!\\n");
+            return EXIT_FAILURE;
+        }}
+        printf("\\nAll tests PASSED!\\n");
+    }}
+
+    if (cfg.run_bench) {{
+        printf("\\n=== Benchmarks ({title}) ===\\n");
+        run_bench_case("N = 1M", 1 << 20, cfg);
+        run_bench_case("N = 16M", 1 << 24, cfg);
+        run_bench_case("N = 64M", 1 << 26, cfg);
+    }}
+    return EXIT_SUCCESS;
+}}
+""",
+        encoding="utf-8",
+    )
+    print(f"Created new problem scaffold at: {target}")
+
+
+def cmd_clean(_args: argparse.Namespace) -> None:
+    if BUILD_DIR.exists():
+        shutil.rmtree(BUILD_DIR)
+        print(f"Removed {BUILD_DIR}")
+    else:
+        print("Nothing to clean.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="./leetgpu",
+        description="Local LeetGPU CUDA practice & benchmarking environment.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("list", help="List available problems")
+
+    def add_common_exec_args(p: argparse.ArgumentParser, with_bench: bool = False) -> None:
+        p.add_argument("problem", help="Problem folder name or prefix (e.g. 01, vector, 06_softmax)")
+        p.add_argument("--nvcc-flag", action="append", help="Extra flag passed to nvcc (repeatable)")
+        if with_bench:
+            p.add_argument("--iters", type=int, default=50, help="Benchmark iterations (default: 50)")
+            p.add_argument("--warmup", type=int, default=10, help="Warmup iterations (default: 10)")
+            p.add_argument("--flush-l2", action="store_true", help="Flush L2 cache between iterations")
+
+    p_test = sub.add_parser("test", help="Compile and run correctness tests")
+    add_common_exec_args(p_test, with_bench=False)
+
+    p_bench = sub.add_parser("bench", help="Compile, verify, and benchmark")
+    add_common_exec_args(p_bench, with_bench=True)
+    p_bench.add_argument("--no-check", action="store_true", help="Skip correctness tests before benchmarking")
+
+    p_run = sub.add_parser("run", help="Compile, test, and benchmark (same as test + bench)")
+    add_common_exec_args(p_run, with_bench=True)
+
+    p_new = sub.add_parser("new", help="Scaffold a new problem folder")
+    p_new.add_argument("name", help="Folder name under problems/ (e.g. 09_rms_norm)")
+
+    sub.add_parser("clean", help="Remove compiled binaries in .build/")
+
+    args = parser.parse_args()
+    if args.command == "list":
+        cmd_list(args)
+    elif args.command in ("test", "bench", "run"):
+        cmd_exec(args, args.command)
+    elif args.command == "new":
+        cmd_new(args)
+    elif args.command == "clean":
+        cmd_clean(args)
+
+
+if __name__ == "__main__":
+    main()
