@@ -102,6 +102,7 @@ def compile_problem(problem_dir: Path, extra_nvcc_flags: list[str] | None = None
         f"-I{COMMON_DIR}",
         str(problem_dir / "solution.cu"),
         str(problem_dir / "test.cu"),
+        "-lcupti",
         "-o",
         str(bin_path),
     ]

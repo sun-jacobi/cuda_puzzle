@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cuda_runtime.h>
+#include <cupti.h>
 
 #include <algorithm>
 #include <cmath>
@@ -21,6 +22,18 @@
         if (err__ != cudaSuccess) {                                           \
             fprintf(stderr, "CUDA Error at %s:%d: %s\n", __FILE__, __LINE__,  \
                     cudaGetErrorString(err__));                               \
+            exit(EXIT_FAILURE);                                               \
+        }                                                                     \
+    } while (0)
+
+#define CUPTI_CHECK(call)                                                     \
+    do {                                                                      \
+        CUptiResult status__ = (call);                                        \
+        if (status__ != CUPTI_SUCCESS) {                                      \
+            const char* errstr__ = nullptr;                                   \
+            cuptiGetResultString(status__, &errstr__);                        \
+            fprintf(stderr, "CUPTI Error at %s:%d: %s\n", __FILE__, __LINE__, \
+                    errstr__ ? errstr__ : "unknown");                         \
             exit(EXIT_FAILURE);                                               \
         }                                                                     \
     } while (0)
@@ -139,6 +152,28 @@ inline bool report_test(const std::string& name, const float* got,
     return r.passed;
 }
 
+inline bool report_test_int(const std::string& name, const int* got,
+                            const int* ref, size_t n, int max_print = 5) {
+    size_t mismatches = 0;
+    int printed = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (got[i] != ref[i]) {
+            mismatches++;
+            if (printed < max_print) {
+                printf("    mismatch at idx %zu: got=%d, ref=%d\n", i, got[i], ref[i]);
+                printed++;
+            }
+        }
+    }
+    if (mismatches == 0) {
+        printf("  [PASS] %-36s (exact match, %zu ints)\n", name.c_str(), n);
+        return true;
+    } else {
+        printf("  [FAIL] %-36s (%zu/%zu mismatches)\n", name.c_str(), mismatches, n);
+        return false;
+    }
+}
+
 class L2Flusher {
    public:
     L2Flusher(bool enabled) : enabled_(enabled) {
@@ -166,6 +201,61 @@ class L2Flusher {
     void* buf_ = nullptr;
 };
 
+namespace cupti_detail {
+
+inline bool g_initialized = false;
+inline bool g_recording = false;
+inline uint64_t g_iter_kernel_ns = 0;
+inline uint32_t g_iter_kernel_count = 0;
+
+inline void CUPTIAPI buffer_requested(uint8_t** buffer, size_t* size,
+                                      size_t* maxNumRecords) {
+    constexpr size_t kBufSize = 256 * 1024;
+    void* ptr = nullptr;
+    if (posix_memalign(&ptr, 8, kBufSize) != 0) {
+        fprintf(stderr, "CUPTI: out of memory allocating activity buffer\n");
+        exit(EXIT_FAILURE);
+    }
+    *buffer = static_cast<uint8_t*>(ptr);
+    *size = kBufSize;
+    *maxNumRecords = 0;
+}
+
+inline void CUPTIAPI buffer_completed(CUcontext /*ctx*/, uint32_t /*streamId*/,
+                                      uint8_t* buffer, size_t /*size*/,
+                                      size_t validSize) {
+    CUpti_Activity* record = nullptr;
+    CUptiResult status;
+    while (true) {
+        status = cuptiActivityGetNextRecord(buffer, validSize, &record);
+        if (status == CUPTI_SUCCESS) {
+            if (g_recording &&
+                (record->kind == CUPTI_ACTIVITY_KIND_KERNEL ||
+                 record->kind == CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL)) {
+                auto* k = reinterpret_cast<const CUpti_ActivityKernel9*>(record);
+                if (k->end >= k->start) {
+                    g_iter_kernel_ns += (k->end - k->start);
+                    g_iter_kernel_count++;
+                }
+            }
+        } else if (status == CUPTI_ERROR_MAX_LIMIT_REACHED) {
+            break;
+        } else {
+            CUPTI_CHECK(status);
+        }
+    }
+    free(buffer);
+}
+
+inline void ensure_init() {
+    if (!g_initialized) {
+        CUPTI_CHECK(cuptiActivityRegisterCallbacks(buffer_requested, buffer_completed));
+        g_initialized = true;
+    }
+}
+
+}  // namespace cupti_detail
+
 inline void run_benchmark(const std::string& name,
                           const std::function<void()>& fn,
                           const RunConfig& cfg, double bytes_moved = 0.0,
@@ -179,24 +269,33 @@ inline void run_benchmark(const std::string& name,
     CUDA_CHECK(cudaDeviceSynchronize());
     CUDA_CHECK(cudaGetLastError());
 
-    cudaEvent_t start, stop;
-    CUDA_CHECK(cudaEventCreate(&start));
-    CUDA_CHECK(cudaEventCreate(&stop));
+    cupti_detail::ensure_init();
+    CUPTI_CHECK(cuptiActivityEnable(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL));
+    CUPTI_CHECK(cuptiActivityFlushAll(0));
 
-    std::vector<float> times_ms(cfg.iters);
+    std::vector<double> times_ms(cfg.iters);
+    uint32_t last_kcount = 0;
     for (int i = 0; i < cfg.iters; ++i) {
         flusher.flush();
         CUDA_CHECK(cudaDeviceSynchronize());
-        CUDA_CHECK(cudaEventRecord(start));
+        CUPTI_CHECK(cuptiActivityFlushAll(0));
+
+        cupti_detail::g_iter_kernel_ns = 0;
+        cupti_detail::g_iter_kernel_count = 0;
+        cupti_detail::g_recording = true;
+
         fn();
-        CUDA_CHECK(cudaEventRecord(stop));
-        CUDA_CHECK(cudaEventSynchronize(stop));
+
+        CUDA_CHECK(cudaDeviceSynchronize());
         CUDA_CHECK(cudaGetLastError());
-        CUDA_CHECK(cudaEventElapsedTime(&times_ms[i], start, stop));
+        CUPTI_CHECK(cuptiActivityFlushAll(0));
+        cupti_detail::g_recording = false;
+
+        times_ms[i] = static_cast<double>(cupti_detail::g_iter_kernel_ns) * 1e-6;
+        last_kcount = cupti_detail::g_iter_kernel_count;
     }
 
-    CUDA_CHECK(cudaEventDestroy(start));
-    CUDA_CHECK(cudaEventDestroy(stop));
+    CUPTI_CHECK(cuptiActivityDisable(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL));
 
     std::sort(times_ms.begin(), times_ms.end());
     double min_ms = times_ms.front();
@@ -208,17 +307,22 @@ inline void run_benchmark(const std::string& name,
     double sec = median_ms * 1e-3;
     printf("  %-34s | min: %7.3f ms | med: %7.3f ms | mean: %7.3f ms | p95: %7.3f ms",
            name.c_str(), min_ms, median_ms, mean_ms, p95_ms);
-    if (bytes_moved > 0.0) {
-        double gbps = (bytes_moved / sec) / 1e9;
-        printf(" | %7.1f GB/s", gbps);
-    }
-    if (flops > 0.0) {
-        double gflops = (flops / sec) / 1e9;
-        if (gflops >= 1000.0) {
-            printf(" | %6.2f TFLOPS", gflops / 1e3);
-        } else {
-            printf(" | %6.1f GFLOPS", gflops);
+    if (sec > 0.0) {
+        if (bytes_moved > 0.0) {
+            double gbps = (bytes_moved / sec) / 1e9;
+            printf(" | %7.1f GB/s", gbps);
         }
+        if (flops > 0.0) {
+            double gflops = (flops / sec) / 1e9;
+            if (gflops >= 1000.0) {
+                printf(" | %6.2f TFLOPS", gflops / 1e3);
+            } else {
+                printf(" | %6.1f GFLOPS", gflops);
+            }
+        }
+    }
+    if (last_kcount > 1) {
+        printf(" (%u kernels)", last_kcount);
     }
     printf("\n");
 }

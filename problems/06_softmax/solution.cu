@@ -2,6 +2,8 @@
 #include <math_constants.h>
 #include <cmath>
 
+#include <cooperative_groups.h>
+
 template<typename T>
 __device__ __host__ T ceil_div(T a, T b) {
     return (a + b - 1) / b;
@@ -22,76 +24,44 @@ __device__  __forceinline__ E combine(E a, E b) {
     return {m, d};
 }
 
+__device__ __forceinline__ E warp_combine(E e) {
+    for (int s = 1; s <= 16; s = s << 1) {
+        float m = __shfl_xor_sync(0xFFFFFFFF, e.m, s);
+        float d = __shfl_xor_sync(0xFFFFFFFF, e.d, s);
+        e = combine(e, {m, d});
+    }
+    return e;
+}
 
+namespace cg = cooperative_groups;
 
-__global__ void k1(const float* __restrict__ input, 
-                         float* __restrict__ partial_m,
-                         float* __restrict__ partial_d,
-                        int N) {
-    
+__global__ void persistent_softmax(const float * __restrict__ input, 
+                                    float * __restrict__ output,
+                                    int N,
+                                    float * __restrict__ work_space) {
+    cg::grid_group cg = cg::this_grid();
     int tid = threadIdx.x;
     int bid = blockIdx.x;
     int idx = bid * blockDim.x + tid;
     int stride = gridDim.x * blockDim.x;
-
-    E e;
-    for (int i = idx; i < N; i += stride) {
-        e = combine(e, {input[i], 1});
-    }
-
-    for (int s = 1; s <= 16; s = s << 1) {
-        float tmp_d = __shfl_xor_sync(0xFFFFFFFF, e.d, s);
-        float tmp_m = __shfl_xor_sync(0xFFFFFFFF, e.m, s);
-        e = combine(e, {tmp_m, tmp_d});
-    }
-
-    __shared__ float local_d[32];
-    __shared__  float local_m[32];
-    int lane_id = tid % 32;
-    int warp_id = tid / 32;
-    if (lane_id == 0) {
-        local_d[warp_id] = e.d;
-        local_m[warp_id] = e.m;
-    }
-    __syncthreads();
-
-    if (warp_id == 0) {
-        bool inbound = (lane_id < (blockDim.x / 32));
-        float d = inbound ? local_d[lane_id] : 0.0f;
-        float m = inbound ? local_m[lane_id] : -INFINITY;
-        E e = {m, d};
-        for (int s = 1; s <= 16; s = s << 1) {
-            float tmp_d = __shfl_xor_sync(0xFFFFFFFF, e.d, s);
-            float tmp_m = __shfl_xor_sync(0xFFFFFFFF, e.m, s);
-            e = combine(e, {tmp_m, tmp_d});
-        }
-        if (lane_id == 0) {
-            partial_d[bid] = e.d;
-            partial_m[bid] = e.m;
-        } 
-    }
-}
-
-__global__ void k2(const float* __restrict__ partial_m, 
-                  const float * __restrict__ partial_d,
-                  float * __restrict__ m_ptr,
-                  float * __restrict__ d_ptr,
-                  int n) {
     
-    int tid = threadIdx.x;
     E e;
-    for (int i = tid; i < n; i += blockDim.x) {
-        float tmp_m = partial_m[i];
-        float tmp_d = partial_d[i];
-        e = combine(e, {tmp_m, tmp_d});
+    for (int i = idx; i < N / 4; i += stride) {
+        auto f4 = reinterpret_cast<const float4 *>(input)[i];
+        float m4 = fmaxf(fmaxf(f4.x, f4.y), fmaxf(f4.z, f4.w));
+        e = combine(e, {f4.x, 1});
+        e = combine(e, {f4.y, 1});
+        e = combine(e, {f4.z, 1});
+        e = combine(e, {f4.w, 1});
     }
-    for (int s = 1; s <= 16; s = s = s << 1) {
-        float tmp_m = __shfl_xor_sync(0xFFFFFFFF, e.m, s);
-        float tmp_d = __shfl_xor_sync(0xFFFFFFFF, e.d, s);
-        e = combine(e, {tmp_m, tmp_d});
-    }
-    __syncthreads();
     
+    if (int reminder = N % 4; reminder and idx == 0) {
+       for (int i = N - reminder; i < N; i++)
+            e = combine(e, {input[i], 1});
+    }
+
+    e = warp_combine(e);
+
     __shared__ float local_m[32];
     __shared__ float local_d[32];
 
@@ -102,70 +72,95 @@ __global__ void k2(const float* __restrict__ partial_m,
         local_d[warp_id] = e.d;
     }
     __syncthreads();
-
+    
     if (warp_id == 0) {
         bool inbound = lane_id < (blockDim.x / 32);
-        float m = inbound ? local_m[lane_id] : -INFINITY;
-        float d = inbound ? local_d[lane_id] : 0.0f;
+        E e = {
+            inbound ? local_m[lane_id] : -INFINITY,
+            inbound ? local_d[lane_id] : 0,
+        };
 
-        E e = {m, d};
-        
-        for (int s = 1; s <= 16; s = s << 1) {
-            float tmp_m = __shfl_xor_sync(0xFFFFFFFF, e.m, s);
-            float tmp_d = __shfl_xor_sync(0xFFFFFFFF, e.d, s);
-            e = combine(e, {tmp_m, tmp_d});
-        }
+        e = warp_combine(e);
 
         if (lane_id == 0) {
-            *m_ptr = e.m; 
-            *d_ptr = e.d;
+            work_space[bid] = e.m;
+            work_space[bid + gridDim.x] = e.d;
         }
     }
-}
+    cg.sync();
 
-__global__ void k3(const float* __restrict__ input, 
-                    float *m_ptr,
-                    float *d_ptr,
-                    float* __restrict__ output, int N) {
-    int tid = threadIdx.x;
-    int bid = blockIdx.x;
-    int idx = bid * blockDim.x + tid;
-    int stride = gridDim.x * blockDim.x;
-    float d = *d_ptr;
-    float m = *m_ptr;
-    auto F = [&](float a) {
-            return __expf(a - m) / d;
-        };
+    
+    if (bid == 0) {
+        E e;
+        for (int i = tid; i < gridDim.x; i += blockDim.x) {
+            e = combine(e, {work_space[i], work_space[i + gridDim.x]});
+        }
+        e = warp_combine(e);
+        if (lane_id == 0) {
+            local_m[warp_id] = e.m;
+            local_d[warp_id] = e.d;
+        }
+        __syncthreads();
+
+        if (warp_id == 0) {
+            bool inbound = lane_id < ceil_div(static_cast<int>(blockDim.x), 32);
+            E e = {
+                inbound ? local_m[lane_id] : -INFINITY,
+                inbound ? local_d[lane_id] : 0,
+            };
+            e = warp_combine(e);
+            if (lane_id == 0) {
+                work_space[gridDim.x * 2] = e.m;
+                work_space[gridDim.x * 2 + 1] = e.d;
+            }
+        }
+    }
+
+    cg.sync();
+
+    float m = work_space[gridDim.x * 2];
+    float d = work_space[gridDim.x * 2 + 1];
+
+    float inv_d = 1.0f / d;
+    const auto F = [&](float x) {
+        return __expf(x - m) * inv_d;
+    };
+
     for (int i = idx; i < N / 4; i += stride) {
         auto * y = reinterpret_cast<float4 *>(output);
-        auto  x = reinterpret_cast<const float4 *>(input)[i];
+        auto x = reinterpret_cast<const float4 *>(input)[i];
         y[i] = make_float4(
             F(x.x), F(x.y), F(x.z), F(x.w)
         );
     }
-    int reminder = N % 4;
-    if (reminder and idx == 0) {
-        for (int i = N - reminder; i < N; i++)
+
+    if ( int reminder = N % 4; reminder and idx == 0) {
+        for (int i = N - reminder; i < N; ++i) {
             output[i] = F(input[i]);
+        }
     }
 }
+
 
 // input, output are device pointers (i.e. pointers to memory on the GPU)
 extern "C" void solve(const float* input, float* output, int N) {
     int num_thread = 256;
-    int num_block = min(1024, ceil_div(N, num_thread));
-    float *partial_d, *partial_m, *m, *d;
-    cudaMalloc(&partial_d, sizeof(float) * num_block);
-    cudaMalloc(&partial_m, sizeof(float) * num_block);
-    cudaMalloc(&d, sizeof(float));
-    cudaMalloc(&m, sizeof(float));
-    k1<<<num_block, num_thread>>>(input, partial_m, partial_d, N);
-    k2<<<1, num_thread>>>(partial_m, partial_d, m, d, num_block);
-    k3<<<ceil_div(num_block, 4), num_thread>>>(input, m, d, output, N);
-    cudaFree(partial_d);
-    cudaFree(partial_m);
-    cudaFree(d);
-    cudaFree(m);
-    cudaDeviceSynchronize();
+
+
+    int num_block_per_sm = 0;
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(&num_block_per_sm, persistent_softmax, num_thread, 0);
+
+    cudaDeviceProp prop;
+    cudaGetDeviceProperties(&prop, 0);
+    int num_max_block = prop.multiProcessorCount * num_block_per_sm;
+
+    dim3 gridDim(num_max_block);
+    dim3 blockDim(num_thread);
+
+    float * work_space;
+    cudaMalloc(&work_space, sizeof(float) * (num_max_block * 2 + 2));
+    void* args[] = { (void*)&input, (void*)&output, (void*)&N, (void*)&work_space };
+    cudaLaunchCooperativeKernel((void *)persistent_softmax, gridDim, blockDim, args);
+    cudaFree(work_space);
 }
 

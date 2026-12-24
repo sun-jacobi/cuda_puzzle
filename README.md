@@ -21,7 +21,12 @@
     ├── 05_reduction/
     ├── 06_softmax/
     ├── 07_prefix_sum/
-    └── 08_2d_convolution/
+    ├── 08_2d_convolution/
+    ├── 09_moe_topk_gating/
+    ├── 10_sinkhorn_moe_routing/
+    ├── 11_moe_token_dispatch/
+    ├── 12_grouped_gemm/
+    └── 13_fused_moe_swiglu/
 ```
 
 ## 快速开始
