@@ -1,55 +1,74 @@
 #include "harness.h"
 
-extern "C" void solve(const float* logits, float* routing_weights,
-                      int num_tokens, int num_experts, int num_iters, float eps);
+extern "C" void solve(const float* logits, float* output, int T, int E, int n_iters);
 
 static void ref_sinkhorn(const std::vector<float>& logits, std::vector<float>& out,
-                         int T, int E, int num_iters, float eps) {
-    std::vector<double> P(static_cast<size_t>(T) * E);
-    for (int t = 0; t < T; ++t) {
-        double max_v = -1e300;
-        for (int e = 0; e < E; ++e) {
-            max_v = std::max(max_v, static_cast<double>(logits[t * E + e]));
+                         int T, int E, int n_iters) {
+    std::vector<double> K(static_cast<size_t>(T) * E);
+    for (int i = 0; i < T; ++i) {
+        double row_max = -1e300;
+        for (int j = 0; j < E; ++j) {
+            row_max = std::max(row_max, static_cast<double>(logits[static_cast<size_t>(i) * E + j]));
         }
-        for (int e = 0; e < E; ++e) {
-            P[t * E + e] = std::exp(static_cast<double>(logits[t * E + e]) - max_v);
-        }
-    }
-
-    for (int it = 0; it < num_iters; ++it) {
-        // Row normalization
-        for (int t = 0; t < T; ++t) {
-            double rsum = 0.0;
-            for (int e = 0; e < E; ++e) rsum += P[t * E + e];
-            double inv = 1.0 / (rsum + static_cast<double>(eps));
-            for (int e = 0; e < E; ++e) P[t * E + e] *= inv;
-        }
-        // Column normalization
-        for (int e = 0; e < E; ++e) {
-            double csum = 0.0;
-            for (int t = 0; t < T; ++t) csum += P[t * E + e];
-            double inv = 1.0 / (csum + static_cast<double>(eps));
-            for (int t = 0; t < T; ++t) P[t * E + e] *= inv;
+        for (int j = 0; j < E; ++j) {
+            K[static_cast<size_t>(i) * E + j] =
+                std::exp(static_cast<double>(logits[static_cast<size_t>(i) * E + j]) - row_max);
         }
     }
 
-    for (size_t i = 0; i < P.size(); ++i) {
-        out[i] = static_cast<float>(P[i]);
+    std::vector<double> r(T, 1.0);
+    std::vector<double> c(E, 1.0);
+    double target_col = static_cast<double>(T) / static_cast<double>(E);
+
+    for (int it = 0; it < n_iters; ++it) {
+        // 1) r_i = 1 / sum_j (K_ij * c_j)
+        for (int i = 0; i < T; ++i) {
+            double s = 0.0;
+            const double* Ki = &K[static_cast<size_t>(i) * E];
+            for (int j = 0; j < E; ++j) {
+                s += Ki[j] * c[j];
+            }
+            r[i] = 1.0 / s;
+        }
+        // 2) c_j = (T / E) / sum_i (K_ij * r_i)
+        std::vector<double> col_sum(E, 0.0);
+        for (int i = 0; i < T; ++i) {
+            double ri = r[i];
+            const double* Ki = &K[static_cast<size_t>(i) * E];
+            for (int j = 0; j < E; ++j) {
+                col_sum[j] += Ki[j] * ri;
+            }
+        }
+        for (int j = 0; j < E; ++j) {
+            c[j] = target_col / col_sum[j];
+        }
+    }
+
+    // output[i, j] = r_i * K_ij * c_j
+    for (int i = 0; i < T; ++i) {
+        double ri = r[i];
+        const double* Ki = &K[static_cast<size_t>(i) * E];
+        for (int j = 0; j < E; ++j) {
+            out[static_cast<size_t>(i) * E + j] = static_cast<float>(ri * Ki[j] * c[j]);
+        }
     }
 }
 
-static bool run_case(const std::string& name, int T, int E, int iters, float eps, uint32_t seed) {
+static bool run_case(const std::string& name, int T, int E, int n_iters, uint32_t seed) {
     size_t n = static_cast<size_t>(T) * E;
     std::vector<float> h_logits(n), h_out(n, 0.0f), h_ref(n, 0.0f);
-    leetgpu::fill_random(h_logits, -3.0f, 3.0f, seed);
-    ref_sinkhorn(h_logits, h_ref, T, E, iters, eps);
+    leetgpu::fill_random(h_logits, -10.0f, 10.0f, seed);
+    ref_sinkhorn(h_logits, h_ref, T, E, n_iters);
 
     float *d_logits = nullptr, *d_out = nullptr;
     CUDA_CHECK(cudaMalloc(&d_logits, sizeof(float) * n));
     CUDA_CHECK(cudaMalloc(&d_out, sizeof(float) * n));
     CUDA_CHECK(cudaMemcpy(d_logits, h_logits.data(), sizeof(float) * n, cudaMemcpyHostToDevice));
+    // Poison output buffer (not zero-initialized)
+    std::vector<float> poison(n, 999.0f);
+    CUDA_CHECK(cudaMemcpy(d_out, poison.data(), sizeof(float) * n, cudaMemcpyHostToDevice));
 
-    solve(d_logits, d_out, T, E, iters, eps);
+    solve(d_logits, d_out, T, E, n_iters);
     CUDA_CHECK(cudaDeviceSynchronize());
     CUDA_CHECK(cudaGetLastError());
 
@@ -60,20 +79,21 @@ static bool run_case(const std::string& name, int T, int E, int iters, float eps
     return leetgpu::report_test(name, h_out.data(), h_ref.data(), n, 1e-3f, 1e-4f);
 }
 
-static void run_bench_case(const std::string& name, int T, int E, int iters,
+static void run_bench_case(const std::string& name, int T, int E, int n_iters,
                            const leetgpu::RunConfig& cfg) {
     size_t n = static_cast<size_t>(T) * E;
     std::vector<float> h_logits(n);
-    leetgpu::fill_random(h_logits, -3.0f, 3.0f, 42);
+    leetgpu::fill_random(h_logits, -10.0f, 10.0f, 42);
 
     float *d_logits = nullptr, *d_out = nullptr;
     CUDA_CHECK(cudaMalloc(&d_logits, sizeof(float) * n));
     CUDA_CHECK(cudaMalloc(&d_out, sizeof(float) * n));
     CUDA_CHECK(cudaMemcpy(d_logits, h_logits.data(), sizeof(float) * n, cudaMemcpyHostToDevice));
 
+    // Minimum traffic per iteration if reading K + final write: ~2 * T * E * 4B
     double bytes = 2.0 * sizeof(float) * static_cast<double>(n);
     leetgpu::run_benchmark(
-        name, [&]() { solve(d_logits, d_out, T, E, iters, 1e-6f); }, cfg, bytes, 0.0);
+        name, [&]() { solve(d_logits, d_out, T, E, n_iters); }, cfg, bytes, 0.0);
 
     CUDA_CHECK(cudaFree(d_logits));
     CUDA_CHECK(cudaFree(d_out));
@@ -86,10 +106,12 @@ int main(int argc, char** argv) {
     bool all_ok = true;
     if (cfg.run_test) {
         printf("\n=== Correctness Tests (Sinkhorn MoE Routing) ===\n");
-        all_ok &= run_case("T=8, E=4, iters=3", 8, 4, 3, 1e-6f, 1);
-        all_ok &= run_case("T=64, E=8, iters=5", 64, 8, 5, 1e-6f, 2);
-        all_ok &= run_case("T=257, E=16, iters=5", 257, 16, 5, 1e-6f, 3);
-        all_ok &= run_case("T=1024, E=64, iters=8", 1024, 64, 8, 1e-6f, 4);
+        all_ok &= run_case("T=4, E=2, iters=1", 4, 2, 1, 1);
+        all_ok &= run_case("T=1, E=1, iters=5", 1, 1, 5, 2);
+        all_ok &= run_case("T=64, E=8, iters=5", 64, 8, 5, 3);
+        all_ok &= run_case("T=257, E=33, iters=10", 257, 33, 10, 4);
+        all_ok &= run_case("T=2048, E=128, iters=20", 2048, 128, 20, 5);
+        all_ok &= run_case("T=512, E=256, iters=15", 512, 256, 15, 6);
         if (!all_ok) {
             printf("\nSome tests FAILED!\n");
             return EXIT_FAILURE;
@@ -99,9 +121,8 @@ int main(int argc, char** argv) {
 
     if (cfg.run_bench) {
         printf("\n=== Benchmarks (Sinkhorn MoE Routing) ===\n");
-        run_bench_case("T=4096, E=8, iters=5", 4096, 8, 5, cfg);
-        run_bench_case("T=4096, E=64, iters=5", 4096, 64, 5, cfg);
-        run_bench_case("T=16384, E=64, iters=5", 16384, 64, 5, cfg);
+        run_bench_case("T=65536, E=64, iters=20", 65536, 64, 20, cfg);
+        run_bench_case("T=524288, E=128, iters=20 (LeetGPU)", 524288, 128, 20, cfg);
     }
     return EXIT_SUCCESS;
 }

@@ -1,0 +1,19 @@
+GPU: NVIDIA GH200 144G HBM3e (SM 9.0, 142.8 GB)
+
+=== Correctness Tests (Matrix Transpose) ===
+  [PASS] 1 x 1                                (max_abs=0.00e+00, max_rel=0.00e+00)
+  [PASS] 2 x 3                                (max_abs=0.00e+00, max_rel=0.00e+00)
+  [PASS] 31 x 65                              (max_abs=0.00e+00, max_rel=0.00e+00)
+  [PASS] 128 x 256                            (max_abs=0.00e+00, max_rel=0.00e+00)
+  [PASS] 1024 x 1024                          (max_abs=0.00e+00, max_rel=0.00e+00)
+  [PASS] 1027 x 2051                          (max_abs=0.00e+00, max_rel=0.00e+00)
+
+All tests PASSED!
+
+=== Benchmarks (Matrix Transpose) ===
+  2048 x 2048                        | min:   0.012 ms | med:   0.012 ms | mean:   0.012 ms | p95:   0.013 ms |  2730.7 GB/s
+  4096 x 4096                        | min:   0.041 ms | med:   0.041 ms | mean:   0.042 ms | p95:   0.042 ms |  3236.3 GB/s
+  8192 x 8192                        | min:   0.161 ms | med:   0.163 ms | mean:   0.163 ms | p95:   0.164 ms |  3302.6 GB/s
+[build] nvcc -O3 -std=c++17 -arch=sm_90 -I/tmp/sonka/leetgpu/common /tmp/sonka/leetgpu/problems/02_matrix_transpose/solution.cu /tmp/sonka/leetgpu/problems/02_matrix_transpose/test.cu -lcupti -o /tmp/sonka/leetgpu/.build/02_matrix_transpose
+[run]   /tmp/sonka/leetgpu/.build/02_matrix_transpose --all --iters 50 --warmup 10 --flush-l2
+
