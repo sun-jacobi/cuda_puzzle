@@ -27,7 +27,8 @@
     ├── 11_moe_token_dispatch/
     ├── 12_grouped_gemm/
     ├── 13_fused_moe_swiglu/
-    └── 14_token_embedding_layer/
+    ├── 14_token_embedding_layer/
+    └── 15_histogramming/
 ```
 
 ## 快速开始
