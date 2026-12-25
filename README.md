@@ -26,7 +26,8 @@
     ├── 10_sinkhorn_moe_routing/
     ├── 11_moe_token_dispatch/
     ├── 12_grouped_gemm/
-    └── 13_fused_moe_swiglu/
+    ├── 13_fused_moe_swiglu/
+    └── 14_token_embedding_layer/
 ```
 
 ## 快速开始

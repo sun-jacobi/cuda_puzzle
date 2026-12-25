@@ -1,13 +1,10 @@
 #include <cuda_runtime.h>
 
-// All pointer arguments are device pointers
-// tokens:            [num_tokens, hidden_dim]
-// selected_experts:  [num_tokens, top_k]
-// dispatched_tokens: [num_tokens * top_k, hidden_dim]
-// expert_offsets:    [num_experts + 1]
-// token_map:         [num_tokens * top_k]
-extern "C" void solve(const float* tokens, const int* selected_experts,
-                      float* dispatched_tokens, int* expert_offsets, int* token_map,
-                      int num_tokens, int hidden_dim, int num_experts, int top_k) {
-    // TODO: Implement MoE Token Dispatch
-}
+// x, expert_idx, dispatched_x, token_counts are device pointers
+
+// x : [T, D]
+// expert_idx : [T, 1]
+// dispatched_x : [E, capacity, D]
+// token_counts : [E, 1]
+extern "C" void solve(const float* x, const int* expert_idx, float* dispatched_x, int* token_counts,
+                      int T, int D, int E, int capacity) {}

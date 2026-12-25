@@ -1,46 +1,57 @@
 # 11. MoE Token Dispatch
 
 **Difficulty:** Medium  
-**Reference:** [LeetGPU - MoE Token Dispatch](https://leetgpu.com/challenges)
+**Reference:** [LeetGPU - MoE Token Dispatch](https://leetgpu.com/challenges/moe-token-dispatch)
 
 ## Problem Description
 
-Implement **MoE Token Dispatch (Permutation)**: gather input tokens into **expert-contiguous** order based on Top-K router assignments so that downstream Grouped GEMM can process each expert's assigned batch contiguously.
+In Mixture-of-Experts (MoE) neural networks, a router assigns each input token to one of `E` expert networks. Before those experts can execute in parallel, tokens must be dispatched: reorganized from their original sequence order into contiguous per-expert buffers.
 
-Given:
-- `tokens` of shape `[num_tokens, hidden_dim]`
-- `selected_experts` of shape `[num_tokens, top_k]` where each entry is an expert ID in `[0, num_experts)`
+Given `T` tokens `x` of feature dimension `D` and their expert assignments `expert_idx` of length `T`, fill each expert's slice of `dispatched_x` (shape `[E, capacity, D]`) with the tokens routed to that expert, **preserving the original token order** (ascending token index) within each expert's group, and write the number of tokens routed to each expert into `token_counts` (shape `[E]`).
 
-Compute:
-1. `expert_offsets` of shape `[num_experts + 1]`: exclusive prefix sum of the number of `(token, k)` pairs routed to each expert, with `expert_offsets[0] = 0` and `expert_offsets[num_experts] = num_tokens * top_k`.
-2. `token_map` of shape `[num_tokens * top_k]`: for each dispatched slot $s \in [\text{expert\_offsets}[e], \text{expert\_offsets}[e+1])$, `token_map[s] = t * top_k + k` identifies the original `(t, k)` pair routed to expert $e$.
-   - The order of tokens **within the same expert** is arbitrary (so atomic scatter is allowed!).
-3. `dispatched_tokens` of shape `[num_tokens * top_k, hidden_dim]`:
-   $$\text{dispatched\_tokens}[s, :] = \text{tokens}[\text{token\_map}[s] / \text{top\_k}, :]$$
+For each expert `e` in `[0, E)`:
+- `token_counts[e]` = number of tokens `t` with `expert_idx[t] == e`.
+- `dispatched_x[e, :token_counts[e], :]` contains exactly the tokens assigned to expert `e`, in ascending order of their original token index `t`.
+- Entries at positions `token_counts[e]` and beyond may be left untouched / zero.
 
 ## Function Signature
 
 ```cuda
 // All pointer arguments are device pointers
-// tokens:            [num_tokens, hidden_dim]
-// selected_experts:  [num_tokens, top_k]
-// dispatched_tokens: [num_tokens * top_k, hidden_dim]
-// expert_offsets:    [num_experts + 1]
-// token_map:         [num_tokens * top_k]
-extern "C" void solve(const float* tokens, const int* selected_experts,
-                      float* dispatched_tokens, int* expert_offsets, int* token_map,
-                      int num_tokens, int hidden_dim, int num_experts, int top_k);
+// x:            [T, D]            (float32)
+// expert_idx:   [T]               (int32, values in [0, E - 1])
+// dispatched_x: [E, capacity, D]  (float32)
+// token_counts: [E]               (int32)
+extern "C" void solve(const float* x, const int* expert_idx,
+                      float* dispatched_x, int* token_counts,
+                      int T, int D, int E, int capacity);
+```
+
+## Example
+
+```
+Input:  T = 4, D = 3, E = 2, capacity = 4
+        x          = [[x0], [x1], [x2], [x3]]
+        expert_idx = [0, 1, 0, 1]
+
+Output: token_counts = [2, 2]
+        dispatched_x[0, 0..1, :] = [x0, x2]  (original order preserved!)
+        dispatched_x[1, 0..1, :] = [x1, x3]
 ```
 
 ## Constraints
 
-- `1 <= num_tokens <= 32,768`
-- `1 <= hidden_dim <= 8,192`
-- `1 <= top_k <= num_experts <= 256`
-- Some experts may receive `0` tokens (`expert_offsets[e] == expert_offsets[e + 1]`).
+- `1 <= T <= 65,536`
+- `1 <= D <= 2,048`
+- `2 <= E <= 64`
+- `capacity = T` (always sufficient for any routing assignment)
+- All values in `expert_idx` are in `[0, E - 1]`
+- `x` and `dispatched_x` are `float32`; `expert_idx` and `token_counts` are `int32`
+- Performance is measured with `T = 16,384, D = 512, E = 8`
 
 ## Optimization Ideas
 
-- Histogram counts in shared memory per block -> prefix sum for `expert_offsets`
-- Assign one warp / block per dispatched slot with vectorized `float4` copies of `hidden_dim`
-- Avoid atomic contention on `expert_offsets` by separating counting, prefix sum, index scatter, and coalesced token copy
+- **Two-phase stable dispatch**:
+  1. Compute per-token slot index `slot[t]` (number of earlier tokens `t' < t` assigned to the same expert `expert_idx[t]`) via block-level histogram + prefix sum over `E <= 64` experts (fast in shared memory!).
+  2. Coalesced vectorized `float4` copy of row `x[t, :]` to `dispatched_x[e, slot[t], :]` (e.g. 1 warp or block per token).
+- Do **not** zero out the entire `dispatched_x` buffer (`[E, T, D]` is `E`× larger than `x`!) — only write the `T` active rows!
