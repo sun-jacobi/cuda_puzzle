@@ -44,12 +44,17 @@ struct RunConfig {
     bool run_test = true;
     bool run_bench = false;
     bool flush_l2 = false;
+    bool no_cupti = false;
     int warmup = 10;
     int iters = 50;
+    std::string case_filter;
 };
 
 inline RunConfig parse_args(int argc, char** argv) {
     RunConfig cfg;
+    if (std::getenv("LEETGPU_NO_CUPTI") != nullptr) {
+        cfg.no_cupti = true;
+    }
     bool mode_set = false;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -73,10 +78,14 @@ inline RunConfig parse_args(int argc, char** argv) {
             mode_set = true;
         } else if (arg == "--flush-l2") {
             cfg.flush_l2 = true;
+        } else if (arg == "--no-cupti") {
+            cfg.no_cupti = true;
         } else if (arg == "--warmup" && i + 1 < argc) {
             cfg.warmup = std::atoi(argv[++i]);
         } else if (arg == "--iters" && i + 1 < argc) {
             cfg.iters = std::atoi(argv[++i]);
+        } else if (arg == "--case" && i + 1 < argc) {
+            cfg.case_filter = argv[++i];
         }
     }
     return cfg;
@@ -260,6 +269,10 @@ inline void run_benchmark(const std::string& name,
                           const std::function<void()>& fn,
                           const RunConfig& cfg, double bytes_moved = 0.0,
                           double flops = 0.0) {
+    if (!cfg.case_filter.empty() && name.find(cfg.case_filter) == std::string::npos) {
+        return;
+    }
+
     L2Flusher flusher(cfg.flush_l2);
 
     for (int i = 0; i < cfg.warmup; ++i) {
@@ -269,33 +282,54 @@ inline void run_benchmark(const std::string& name,
     CUDA_CHECK(cudaDeviceSynchronize());
     CUDA_CHECK(cudaGetLastError());
 
-    cupti_detail::ensure_init();
-    CUPTI_CHECK(cuptiActivityEnable(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL));
-    CUPTI_CHECK(cuptiActivityFlushAll(0));
-
     std::vector<double> times_ms(cfg.iters);
     uint32_t last_kcount = 0;
-    for (int i = 0; i < cfg.iters; ++i) {
-        flusher.flush();
-        CUDA_CHECK(cudaDeviceSynchronize());
+
+    if (cfg.no_cupti) {
+        cudaEvent_t start, stop;
+        CUDA_CHECK(cudaEventCreate(&start));
+        CUDA_CHECK(cudaEventCreate(&stop));
+        for (int i = 0; i < cfg.iters; ++i) {
+            flusher.flush();
+            CUDA_CHECK(cudaDeviceSynchronize());
+            CUDA_CHECK(cudaEventRecord(start));
+            fn();
+            CUDA_CHECK(cudaEventRecord(stop));
+            CUDA_CHECK(cudaEventSynchronize(stop));
+            CUDA_CHECK(cudaGetLastError());
+            float ms = 0.0f;
+            CUDA_CHECK(cudaEventElapsedTime(&ms, start, stop));
+            times_ms[i] = static_cast<double>(ms);
+        }
+        CUDA_CHECK(cudaEventDestroy(start));
+        CUDA_CHECK(cudaEventDestroy(stop));
+    } else {
+        cupti_detail::ensure_init();
+        CUPTI_CHECK(cuptiActivityEnable(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL));
         CUPTI_CHECK(cuptiActivityFlushAll(0));
 
-        cupti_detail::g_iter_kernel_ns = 0;
-        cupti_detail::g_iter_kernel_count = 0;
-        cupti_detail::g_recording = true;
+        for (int i = 0; i < cfg.iters; ++i) {
+            flusher.flush();
+            CUDA_CHECK(cudaDeviceSynchronize());
+            CUPTI_CHECK(cuptiActivityFlushAll(0));
 
-        fn();
+            cupti_detail::g_iter_kernel_ns = 0;
+            cupti_detail::g_iter_kernel_count = 0;
+            cupti_detail::g_recording = true;
 
-        CUDA_CHECK(cudaDeviceSynchronize());
-        CUDA_CHECK(cudaGetLastError());
-        CUPTI_CHECK(cuptiActivityFlushAll(0));
-        cupti_detail::g_recording = false;
+            fn();
 
-        times_ms[i] = static_cast<double>(cupti_detail::g_iter_kernel_ns) * 1e-6;
-        last_kcount = cupti_detail::g_iter_kernel_count;
+            CUDA_CHECK(cudaDeviceSynchronize());
+            CUDA_CHECK(cudaGetLastError());
+            CUPTI_CHECK(cuptiActivityFlushAll(0));
+            cupti_detail::g_recording = false;
+
+            times_ms[i] = static_cast<double>(cupti_detail::g_iter_kernel_ns) * 1e-6;
+            last_kcount = cupti_detail::g_iter_kernel_count;
+        }
+
+        CUPTI_CHECK(cuptiActivityDisable(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL));
     }
-
-    CUPTI_CHECK(cuptiActivityDisable(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL));
 
     std::sort(times_ms.begin(), times_ms.end());
     double min_ms = times_ms.front();

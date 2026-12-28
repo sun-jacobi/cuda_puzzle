@@ -5,8 +5,9 @@ Local LeetGPU-style CUDA practice & benchmarking runner.
 Usage:
   ./leetgpu list
   ./leetgpu test  <problem>
-  ./leetgpu bench <problem> [--iters 50] [--warmup 10] [--flush-l2]
-  ./leetgpu run   <problem> [--iters 50] [--warmup 10] [--flush-l2]
+  ./leetgpu bench <problem> [--iters 50] [--warmup 10] [--flush-l2] [--case SUBSTR] [--ncu]
+  ./leetgpu run   <problem> [--iters 50] [--warmup 10] [--flush-l2] [--case SUBSTR] [--ncu]
+  ./leetgpu ncu   <problem> [--case SUBSTR] [--ncu-set full] [--ncu-out PATH]
   ./leetgpu new   <dir_name>
   ./leetgpu clean
 """
@@ -23,6 +24,7 @@ ROOT = Path(__file__).resolve().parent
 PROBLEMS_DIR = ROOT / "problems"
 COMMON_DIR = ROOT / "common"
 BUILD_DIR = ROOT / ".build"
+NCU_DIR = ROOT / ".ncu"
 
 
 def detect_gpu_arch() -> str:
@@ -90,9 +92,10 @@ def resolve_problem(query: str) -> Path:
     sys.exit(f"Problem '{query}' not found.\nAvailable problems:\n  {available}")
 
 
-def compile_problem(problem_dir: Path, extra_nvcc_flags: list[str] | None = None) -> Path:
+def compile_problem(problem_dir: Path, extra_nvcc_flags: list[str] | None = None,
+                    suffix: str = "") -> Path:
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
-    bin_path = BUILD_DIR / problem_dir.name
+    bin_path = BUILD_DIR / f"{problem_dir.name}{suffix}"
     arch = detect_gpu_arch()
     cmd = [
         "nvcc",
@@ -116,6 +119,80 @@ def compile_problem(problem_dir: Path, extra_nvcc_flags: list[str] | None = None
     return bin_path
 
 
+def run_ncu_profile(args: argparse.Namespace, problem_dir: Path) -> None:
+    ncu_bin = os.environ.get("LEETGPU_NCU") or shutil.which("ncu")
+    if not ncu_bin:
+        sys.exit("Error: 'ncu' (Nsight Compute) not found in PATH. Set LEETGPU_NCU or install Nsight Compute.")
+
+    extra_flags = list(args.nvcc_flag or [])
+    if "-lineinfo" not in extra_flags:
+        extra_flags.append("-lineinfo")
+    bin_path = compile_problem(problem_dir, extra_flags, suffix="_ncu")
+
+    if args.ncu_out:
+        out_prefix = Path(args.ncu_out)
+        if out_prefix.suffix == ".ncu-rep":
+            out_prefix = out_prefix.with_suffix("")
+        out_prefix.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        NCU_DIR.mkdir(parents=True, exist_ok=True)
+        out_prefix = NCU_DIR / problem_dir.name
+
+    ncu_set = args.ncu_set or "full"
+    warmup = args.warmup if (hasattr(args, "warmup") and args.warmup is not None) else 0
+    iters = args.iters if (hasattr(args, "iters") and args.iters is not None) else 1
+
+    target_cmd = [
+        str(bin_path),
+        "--bench",
+        "--no-cupti",
+        "--warmup", str(warmup),
+        "--iters", str(iters),
+    ]
+    if getattr(args, "flush_l2", False):
+        target_cmd.append("--flush-l2")
+    if getattr(args, "case", None):
+        target_cmd.extend(["--case", args.case])
+
+    ncu_cmd = [
+        ncu_bin,
+        "--set", ncu_set,
+        "--force-overwrite",
+        "-o", str(out_prefix),
+    ]
+    if getattr(args, "ncu_flag", None):
+        ncu_cmd.extend(args.ncu_flag)
+    ncu_cmd.extend(target_cmd)
+
+    print(f"[ncu]   {' '.join(ncu_cmd)}\n")
+    proc = subprocess.run(ncu_cmd)
+    if proc.returncode != 0:
+        sys.exit(proc.returncode)
+
+    rep_path = Path(f"{out_prefix}.ncu-rep")
+    txt_path = Path(f"{out_prefix}.txt")
+    csv_path = Path(f"{out_prefix}.csv")
+
+    if rep_path.exists():
+        with txt_path.open("w", encoding="utf-8") as f:
+            subprocess.run(
+                [ncu_bin, "--import", str(rep_path), "--page", "details"],
+                stdout=f,
+                stderr=subprocess.STDOUT,
+            )
+        with csv_path.open("w", encoding="utf-8") as f:
+            subprocess.run(
+                [ncu_bin, "--import", str(rep_path), "--csv"],
+                stdout=f,
+                stderr=subprocess.DEVNULL,
+            )
+        print("\n[ncu] Dumped results:")
+        print(f"  Report: {rep_path}")
+        print(f"  Text:   {txt_path}")
+        print(f"  CSV:    {csv_path}")
+    sys.exit(0)
+
+
 def cmd_list(_args: argparse.Namespace) -> None:
     problems = get_problem_dirs()
     if not problems:
@@ -130,6 +207,10 @@ def cmd_list(_args: argparse.Namespace) -> None:
 
 def cmd_exec(args: argparse.Namespace, mode: str) -> None:
     problem_dir = resolve_problem(args.problem)
+    if mode == "ncu" or getattr(args, "ncu", False):
+        run_ncu_profile(args, problem_dir)
+        return
+
     extra_flags = args.nvcc_flag or []
     bin_path = compile_problem(problem_dir, extra_flags)
 
@@ -150,6 +231,8 @@ def cmd_exec(args: argparse.Namespace, mode: str) -> None:
         run_cmd.extend(["--warmup", str(args.warmup)])
     if hasattr(args, "flush_l2") and args.flush_l2:
         run_cmd.append("--flush-l2")
+    if getattr(args, "case", None):
+        run_cmd.extend(["--case", args.case])
 
     print(f"[run]   {' '.join(run_cmd)}\n")
     proc = subprocess.run(run_cmd)
@@ -304,23 +387,34 @@ def main() -> None:
 
     sub.add_parser("list", help="List available problems")
 
-    def add_common_exec_args(p: argparse.ArgumentParser, with_bench: bool = False) -> None:
+    def add_common_exec_args(p: argparse.ArgumentParser, with_bench: bool = False,
+                             with_ncu_opts: bool = False) -> None:
         p.add_argument("problem", help="Problem folder name or prefix (e.g. 01, vector, 06_softmax)")
         p.add_argument("--nvcc-flag", action="append", help="Extra flag passed to nvcc (repeatable)")
         if with_bench:
-            p.add_argument("--iters", type=int, default=50, help="Benchmark iterations (default: 50)")
-            p.add_argument("--warmup", type=int, default=10, help="Warmup iterations (default: 10)")
+            p.add_argument("--iters", type=int, default=None, help="Benchmark iterations (default: 50, or 1 with --ncu)")
+            p.add_argument("--warmup", type=int, default=None, help="Warmup iterations (default: 10, or 0 with --ncu)")
             p.add_argument("--flush-l2", action="store_true", help="Flush L2 cache between iterations")
+            p.add_argument("--case", type=str, default=None, help="Only run benchmark cases matching substring (e.g. '4096')")
+        if with_ncu_opts:
+            p.add_argument("--ncu-set", type=str, default="full", help="Nsight Compute --set preset (default: full; e.g. basic, detailed, roofline, full)")
+            p.add_argument("--ncu-out", type=str, default=None, help="Output file prefix for ncu dump (default: .ncu/<problem>)")
+            p.add_argument("--ncu-flag", action="append", help="Extra flag passed to ncu (repeatable)")
 
     p_test = sub.add_parser("test", help="Compile and run correctness tests")
     add_common_exec_args(p_test, with_bench=False)
 
     p_bench = sub.add_parser("bench", help="Compile, verify, and benchmark")
-    add_common_exec_args(p_bench, with_bench=True)
+    add_common_exec_args(p_bench, with_bench=True, with_ncu_opts=True)
     p_bench.add_argument("--no-check", action="store_true", help="Skip correctness tests before benchmarking")
+    p_bench.add_argument("--ncu", action="store_true", help="Profile with Nsight Compute (ncu) and dump .ncu-rep/.txt/.csv")
 
     p_run = sub.add_parser("run", help="Compile, test, and benchmark (same as test + bench)")
-    add_common_exec_args(p_run, with_bench=True)
+    add_common_exec_args(p_run, with_bench=True, with_ncu_opts=True)
+    p_run.add_argument("--ncu", action="store_true", help="Profile with Nsight Compute (ncu) and dump .ncu-rep/.txt/.csv")
+
+    p_ncu = sub.add_parser("ncu", help="Compile with -lineinfo and dump Nsight Compute (ncu) report")
+    add_common_exec_args(p_ncu, with_bench=True, with_ncu_opts=True)
 
     p_new = sub.add_parser("new", help="Scaffold a new problem folder")
     p_new.add_argument("name", help="Folder name under problems/ (e.g. 09_rms_norm)")
@@ -330,7 +424,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "list":
         cmd_list(args)
-    elif args.command in ("test", "bench", "run"):
+    elif args.command in ("test", "bench", "run", "ncu"):
         cmd_exec(args, args.command)
     elif args.command == "new":
         cmd_new(args)
