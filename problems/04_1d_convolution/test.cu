@@ -7,8 +7,8 @@ static bool run_case(const std::string& name, int input_size, int kernel_size, u
     int output_size = input_size - kernel_size + 1;
     std::vector<float> h_in(input_size), h_ker(kernel_size);
     std::vector<float> h_out(output_size, 0.0f), h_ref(output_size, 0.0f);
-    leetgpu::fill_random(h_in, -2.0f, 2.0f, seed);
-    leetgpu::fill_random(h_ker, -1.0f, 1.0f, seed + 77);
+    cutu::fill_random(h_in, -2.0f, 2.0f, seed);
+    cutu::fill_random(h_ker, -1.0f, 1.0f, seed + 77);
 
     for (int i = 0; i < output_size; ++i) {
         double acc = 0.0;
@@ -34,15 +34,15 @@ static bool run_case(const std::string& name, int input_size, int kernel_size, u
     CUDA_CHECK(cudaFree(d_ker));
     CUDA_CHECK(cudaFree(d_out));
 
-    return leetgpu::report_test(name, h_out.data(), h_ref.data(), output_size, 1e-3f, 1e-3f);
+    return cutu::report_test(name, h_out.data(), h_ref.data(), output_size, 1e-3f, 1e-3f);
 }
 
 static void run_bench_case(const std::string& name, int input_size, int kernel_size,
-                           const leetgpu::RunConfig& cfg) {
+                           const cutu::RunConfig& cfg) {
     int output_size = input_size - kernel_size + 1;
     std::vector<float> h_in(input_size), h_ker(kernel_size);
-    leetgpu::fill_random(h_in, -1.0f, 1.0f, 1);
-    leetgpu::fill_random(h_ker, -1.0f, 1.0f, 2);
+    cutu::fill_random(h_in, -1.0f, 1.0f, 1);
+    cutu::fill_random(h_ker, -1.0f, 1.0f, 2);
 
     float *d_in = nullptr, *d_ker = nullptr, *d_out = nullptr;
     CUDA_CHECK(cudaMalloc(&d_in, sizeof(float) * input_size));
@@ -53,7 +53,7 @@ static void run_bench_case(const std::string& name, int input_size, int kernel_s
 
     double bytes = sizeof(float) * static_cast<double>(input_size + kernel_size + output_size);
     double flops = 2.0 * static_cast<double>(output_size) * kernel_size;
-    leetgpu::run_benchmark(
+    cutu::run_benchmark(
         name, [&]() { solve(d_in, d_ker, d_out, input_size, kernel_size); }, cfg, bytes, flops);
 
     CUDA_CHECK(cudaFree(d_in));
@@ -62,8 +62,8 @@ static void run_bench_case(const std::string& name, int input_size, int kernel_s
 }
 
 int main(int argc, char** argv) {
-    auto cfg = leetgpu::parse_args(argc, argv);
-    leetgpu::print_device_info();
+    auto cfg = cutu::parse_args(argc, argv);
+    cutu::print_device_info();
 
     bool all_ok = true;
     if (cfg.run_test) {

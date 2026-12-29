@@ -67,7 +67,7 @@ static bool run_example() {
     CUDA_CHECK(cudaFree(d_bias));
     CUDA_CHECK(cudaFree(d_out));
 
-    return leetgpu::report_test("Example (N=2, C=4)", h_out.data(), h_ref.data(), h_out.size(), 1e-4f, 1e-4f);
+    return cutu::report_test("Example (N=2, C=4)", h_out.data(), h_ref.data(), h_out.size(), 1e-4f, 1e-4f);
 }
 
 static bool run_case(const std::string& name, int N, int C, float lo, float hi, uint32_t seed) {
@@ -75,9 +75,9 @@ static bool run_case(const std::string& name, int N, int C, float lo, float hi, 
     size_t total = static_cast<size_t>(N) * C;
     std::vector<float> h_in(total), h_weight(C), h_bias(C), h_out(total, 0.0f), h_ref(total, 0.0f);
 
-    leetgpu::fill_random(h_in, lo, hi, seed);
-    leetgpu::fill_random(h_weight, 0.1f, 10.0f, seed + 1);
-    leetgpu::fill_random(h_bias, -10.0f, 10.0f, seed + 2);
+    cutu::fill_random(h_in, lo, hi, seed);
+    cutu::fill_random(h_weight, 0.1f, 10.0f, seed + 1);
+    cutu::fill_random(h_bias, -10.0f, 10.0f, seed + 2);
 
     ref_layernorm(h_in, h_weight, h_bias, h_ref, N, C, eps);
 
@@ -102,16 +102,16 @@ static bool run_case(const std::string& name, int N, int C, float lo, float hi, 
     CUDA_CHECK(cudaFree(d_bias));
     CUDA_CHECK(cudaFree(d_out));
 
-    return leetgpu::report_test(name, h_out.data(), h_ref.data(), total, 1e-3f, 1e-4f);
+    return cutu::report_test(name, h_out.data(), h_ref.data(), total, 1e-3f, 1e-4f);
 }
 
-static void run_bench_case(const std::string& name, int N, int C, const leetgpu::RunConfig& cfg) {
+static void run_bench_case(const std::string& name, int N, int C, const cutu::RunConfig& cfg) {
     float eps = 1e-5f;
     size_t total = static_cast<size_t>(N) * C;
     std::vector<float> h_in(total), h_weight(C), h_bias(C);
-    leetgpu::fill_random(h_in, -100.0f, 100.0f, 42);
-    leetgpu::fill_random(h_weight, 0.1f, 10.0f, 43);
-    leetgpu::fill_random(h_bias, -10.0f, 10.0f, 44);
+    cutu::fill_random(h_in, -100.0f, 100.0f, 42);
+    cutu::fill_random(h_weight, 0.1f, 10.0f, 43);
+    cutu::fill_random(h_bias, -10.0f, 10.0f, 44);
 
     float *d_in = nullptr, *d_weight = nullptr, *d_bias = nullptr, *d_out = nullptr;
     CUDA_CHECK(cudaMalloc(&d_in, sizeof(float) * total));
@@ -125,7 +125,7 @@ static void run_bench_case(const std::string& name, int N, int C, const leetgpu:
 
     // Minimum traffic: read input (N*C) + write output (N*C) + read weight & bias (2*C)
     double bytes = (2.0 * static_cast<double>(total) + 2.0 * static_cast<double>(C)) * sizeof(float);
-    leetgpu::run_benchmark(
+    cutu::run_benchmark(
         name,
         [&]() { solve(d_in, d_weight, d_bias, d_out, N, C, eps); },
         cfg, bytes, 0.0);
@@ -137,8 +137,8 @@ static void run_bench_case(const std::string& name, int N, int C, const leetgpu:
 }
 
 int main(int argc, char** argv) {
-    auto cfg = leetgpu::parse_args(argc, argv);
-    leetgpu::print_device_info();
+    auto cfg = cutu::parse_args(argc, argv);
+    cutu::print_device_info();
 
     bool ok = true;
     if (cfg.run_test) {
@@ -156,7 +156,7 @@ int main(int argc, char** argv) {
 
     if (cfg.run_bench) {
         std::printf("\n=== Benchmarks (Layer Normalization) ===\n");
-        run_bench_case("N=65536, C=512 (LeetGPU)", 65536, 512,  cfg);
+        run_bench_case("N=65536, C=512 (cutu)", 65536, 512,  cfg);
         run_bench_case("N=16384, C=1024",          16384, 1024, cfg);
         run_bench_case("N=8192,  C=4096",          8192,  4096, cfg);
         run_bench_case("N=16384, C=4096",          16384, 4096, cfg);

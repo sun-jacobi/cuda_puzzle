@@ -1,7 +1,6 @@
 # 09. MoE Top-K Gating
 
 **Difficulty:** Medium  
-**Reference:** [LeetGPU - MoE Top-K Gating](https://leetgpu.com/challenges)
 
 ## Problem Description
 

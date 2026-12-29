@@ -1,7 +1,6 @@
 # 02. Matrix Transpose
 
 **Difficulty:** Easy  
-**Reference:** [LeetGPU - Matrix Transpose](https://leetgpu.com/challenges/matrix-transpose)
 
 ## Problem Description
 

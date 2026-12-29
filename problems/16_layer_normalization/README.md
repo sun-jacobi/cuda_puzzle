@@ -1,7 +1,6 @@
 # 16. Layer Normalization
 
 **Difficulty:** Medium  
-**Reference:** [LeetGPU - Layer Normalization](https://leetgpu.com/challenges/layer-normalization)
 
 ## Problem Description
 

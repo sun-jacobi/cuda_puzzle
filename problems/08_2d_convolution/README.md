@@ -1,7 +1,6 @@
 # 08. 2D Convolution
 
 **Difficulty:** Medium  
-**Reference:** [LeetGPU - 2D Convolution](https://leetgpu.com/challenges/2d-convolution)
 
 ## Problem Description
 

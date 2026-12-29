@@ -1,7 +1,6 @@
 # 01. Vector Addition
 
 **Difficulty:** Easy  
-**Reference:** [LeetGPU - Vector Addition](https://leetgpu.com/challenges/vector-addition)
 
 ## Problem Description
 

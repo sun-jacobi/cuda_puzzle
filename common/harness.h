@@ -38,7 +38,7 @@
         }                                                                     \
     } while (0)
 
-namespace leetgpu {
+namespace cutu {
 
 struct RunConfig {
     bool run_test = true;
@@ -52,7 +52,7 @@ struct RunConfig {
 
 inline RunConfig parse_args(int argc, char** argv) {
     RunConfig cfg;
-    if (std::getenv("LEETGPU_NO_CUPTI") != nullptr) {
+    if (std::getenv("CUTU_NO_CUPTI") != nullptr) {
         cfg.no_cupti = true;
     }
     bool mode_set = false;
@@ -361,4 +361,4 @@ inline void run_benchmark(const std::string& name,
     printf("\n");
 }
 
-}  // namespace leetgpu
+}  // namespace cutu

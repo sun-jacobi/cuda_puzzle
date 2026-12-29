@@ -1,7 +1,6 @@
 # 03. Matrix Multiplication
 
 **Difficulty:** Easy  
-**Reference:** [LeetGPU - Matrix Multiplication](https://leetgpu.com/challenges/matrix-multiplication)
 
 ## Problem Description
 

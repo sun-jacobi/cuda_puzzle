@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-Local LeetGPU-style CUDA practice & benchmarking runner.
+Simple CUDA practice & benchmarking runner.
 
 Usage:
-  ./leetgpu list
-  ./leetgpu test  <problem>
-  ./leetgpu bench <problem> [--iters 50] [--warmup 10] [--flush-l2] [--case SUBSTR] [--ncu]
-  ./leetgpu run   <problem> [--iters 50] [--warmup 10] [--flush-l2] [--case SUBSTR] [--ncu]
-  ./leetgpu ncu   <problem> [--case SUBSTR] [--ncu-set full] [--ncu-out PATH]
-  ./leetgpu new   <dir_name>
-  ./leetgpu clean
+  ./cutu list
+  ./cutu test  <problem>
+  ./cutu bench <problem> [--iters 50] [--warmup 10] [--flush-l2] [--case SUBSTR] [--ncu]
+  ./cutu run   <problem> [--iters 50] [--warmup 10] [--flush-l2] [--case SUBSTR] [--ncu]
+  ./cutu ncu   <problem> [--case SUBSTR] [--ncu-set full] [--ncu-out PATH]
+  ./cutu new   <dir_name>
+  ./cutu clean
 """
 
 import argparse
@@ -29,7 +29,7 @@ NCU_DIR = ROOT / ".ncu"
 
 def detect_gpu_arch() -> str:
     """Detect the compute capability of GPU 0 (e.g. 'sm_90')."""
-    env_arch = os.environ.get("LEETGPU_ARCH")
+    env_arch = os.environ.get("CUTU_ARCH")
     if env_arch:
         return env_arch
     try:
@@ -120,9 +120,9 @@ def compile_problem(problem_dir: Path, extra_nvcc_flags: list[str] | None = None
 
 
 def run_ncu_profile(args: argparse.Namespace, problem_dir: Path) -> None:
-    ncu_bin = os.environ.get("LEETGPU_NCU") or shutil.which("ncu")
+    ncu_bin = os.environ.get("CUTU_NCU") or shutil.which("ncu")
     if not ncu_bin:
-        sys.exit("Error: 'ncu' (Nsight Compute) not found in PATH. Set LEETGPU_NCU or install Nsight Compute.")
+        sys.exit("Error: 'ncu' (Nsight Compute) not found in PATH. Set CUTU_NCU or install Nsight Compute.")
 
     extra_flags = list(args.nvcc_flag or [])
     if "-lineinfo" not in extra_flags:
@@ -304,7 +304,7 @@ static void ref_solve(const std::vector<float>& input, std::vector<float>& outpu
 
 static bool run_case(const std::string& name, int N, uint32_t seed) {{
     std::vector<float> h_in(N), h_out(N, 0.0f), h_ref(N, 0.0f);
-    leetgpu::fill_random(h_in, -10.0f, 10.0f, seed);
+    cutu::fill_random(h_in, -10.0f, 10.0f, seed);
     ref_solve(h_in, h_ref);
 
     float *d_in = nullptr, *d_out = nullptr;
@@ -320,12 +320,12 @@ static bool run_case(const std::string& name, int N, uint32_t seed) {{
     CUDA_CHECK(cudaFree(d_in));
     CUDA_CHECK(cudaFree(d_out));
 
-    return leetgpu::report_test(name, h_out.data(), h_ref.data(), N);
+    return cutu::report_test(name, h_out.data(), h_ref.data(), N);
 }}
 
-static void run_bench_case(const std::string& name, int N, const leetgpu::RunConfig& cfg) {{
+static void run_bench_case(const std::string& name, int N, const cutu::RunConfig& cfg) {{
     std::vector<float> h_in(N);
-    leetgpu::fill_random(h_in, -1.0f, 1.0f, 123);
+    cutu::fill_random(h_in, -1.0f, 1.0f, 123);
 
     float *d_in = nullptr, *d_out = nullptr;
     CUDA_CHECK(cudaMalloc(&d_in, sizeof(float) * N));
@@ -333,15 +333,15 @@ static void run_bench_case(const std::string& name, int N, const leetgpu::RunCon
     CUDA_CHECK(cudaMemcpy(d_in, h_in.data(), sizeof(float) * N, cudaMemcpyHostToDevice));
 
     double bytes = 2.0 * sizeof(float) * N;
-    leetgpu::run_benchmark(name, [&]() {{ solve(d_in, d_out, N); }}, cfg, bytes, 0.0);
+    cutu::run_benchmark(name, [&]() {{ solve(d_in, d_out, N); }}, cfg, bytes, 0.0);
 
     CUDA_CHECK(cudaFree(d_in));
     CUDA_CHECK(cudaFree(d_out));
 }}
 
 int main(int argc, char** argv) {{
-    auto cfg = leetgpu::parse_args(argc, argv);
-    leetgpu::print_device_info();
+    auto cfg = cutu::parse_args(argc, argv);
+    cutu::print_device_info();
 
     bool all_ok = true;
     if (cfg.run_test) {{
@@ -380,8 +380,8 @@ def cmd_clean(_args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        prog="./leetgpu",
-        description="Local LeetGPU CUDA practice & benchmarking environment.",
+        prog="./cutu",
+        description="Local cutu CUDA practice & benchmarking environment.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

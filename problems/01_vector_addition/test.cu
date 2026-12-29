@@ -4,8 +4,8 @@ extern "C" void solve(const float* A, const float* B, float* C, int N);
 
 static bool run_case(const std::string& name, int N, uint32_t seed) {
     std::vector<float> h_A(N), h_B(N), h_C(N, 0.0f), h_ref(N);
-    leetgpu::fill_random(h_A, -100.0f, 100.0f, seed);
-    leetgpu::fill_random(h_B, -100.0f, 100.0f, seed + 1000);
+    cutu::fill_random(h_A, -100.0f, 100.0f, seed);
+    cutu::fill_random(h_B, -100.0f, 100.0f, seed + 1000);
     for (int i = 0; i < N; ++i) {
         h_ref[i] = h_A[i] + h_B[i];
     }
@@ -26,13 +26,13 @@ static bool run_case(const std::string& name, int N, uint32_t seed) {
     CUDA_CHECK(cudaFree(d_B));
     CUDA_CHECK(cudaFree(d_C));
 
-    return leetgpu::report_test(name, h_C.data(), h_ref.data(), N, 1e-5f, 1e-5f);
+    return cutu::report_test(name, h_C.data(), h_ref.data(), N, 1e-5f, 1e-5f);
 }
 
-static void run_bench_case(const std::string& name, int N, const leetgpu::RunConfig& cfg) {
+static void run_bench_case(const std::string& name, int N, const cutu::RunConfig& cfg) {
     std::vector<float> h_A(N), h_B(N);
-    leetgpu::fill_random(h_A, -1.0f, 1.0f, 1);
-    leetgpu::fill_random(h_B, -1.0f, 1.0f, 2);
+    cutu::fill_random(h_A, -1.0f, 1.0f, 1);
+    cutu::fill_random(h_B, -1.0f, 1.0f, 2);
 
     float *d_A = nullptr, *d_B = nullptr, *d_C = nullptr;
     CUDA_CHECK(cudaMalloc(&d_A, sizeof(float) * N));
@@ -43,7 +43,7 @@ static void run_bench_case(const std::string& name, int N, const leetgpu::RunCon
 
     double bytes = 3.0 * sizeof(float) * static_cast<double>(N);
     double flops = static_cast<double>(N);
-    leetgpu::run_benchmark(name, [&]() { solve(d_A, d_B, d_C, N); }, cfg, bytes, flops);
+    cutu::run_benchmark(name, [&]() { solve(d_A, d_B, d_C, N); }, cfg, bytes, flops);
 
     CUDA_CHECK(cudaFree(d_A));
     CUDA_CHECK(cudaFree(d_B));
@@ -51,8 +51,8 @@ static void run_bench_case(const std::string& name, int N, const leetgpu::RunCon
 }
 
 int main(int argc, char** argv) {
-    auto cfg = leetgpu::parse_args(argc, argv);
-    leetgpu::print_device_info();
+    auto cfg = cutu::parse_args(argc, argv);
+    cutu::print_device_info();
 
     bool all_ok = true;
     if (cfg.run_test) {

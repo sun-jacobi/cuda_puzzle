@@ -1,7 +1,6 @@
 # 15. Histogramming
 
 **Difficulty:** Medium  
-**Reference:** [LeetGPU - Histogramming](https://leetgpu.com/challenges/histogramming)
 
 ## Problem Description
 

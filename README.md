@@ -1,20 +1,21 @@
-# Local LeetGPU Environment
+# cutu
 
-本地 CUDA 刷题与 Benchmark 环境，风格与 [LeetGPU](https://leetgpu.com/challenges) 一致：
-每个题目一个独立文件夹，包含 `README.md`（题目说明）、`solution.cu`（你只需要实现 `extern "C" void solve(...)`）和 `test.cu`（正确性测试 + CUDA Event 性能测试）。
+A local CUDA kernel practice and benchmarking environment.
 
-## 目录结构
+Each problem lives in its own folder containing `README.md` (problem specification), `solution.cu` (where you implement `extern "C" void solve(...)`), and `test.cu` (correctness tests + pure GPU kernel benchmarks via CUPTI).
+
+## Directory Structure
 
 ```text
 .
-├── leetgpu                  # 一键编译 / 测试 / benchmark / 新建题目的 CLI 工具
+├── cutu                     # CLI for building, testing, benchmarking, NCU profiling, and scaffolding
 ├── common/
-│   └── harness.h            # 公共测试框架（CUDA_CHECK、精度校验、L2 flush、计时统计）
+│   └── harness.h            # Shared test & benchmark harness (CUDA_CHECK, accuracy checks, L2 flush, CUPTI timing)
 └── problems/
     ├── 01_vector_addition/
-    │   ├── README.md        # 题目描述、函数签名、样例与优化思路
-    │   ├── solution.cu      # 你的实现（只需写 extern "C" void solve(...)）
-    │   └── test.cu          # 正确性测试 + benchmark
+    │   ├── README.md        # Problem description, signature, examples, and optimization ideas
+    │   ├── solution.cu      # Your implementation (extern "C" void solve(...))
+    │   └── test.cu          # Correctness tests + benchmarks
     ├── 02_matrix_transpose/
     ├── 03_matrix_multiplication/
     ├── 04_1d_convolution/
@@ -28,40 +29,49 @@
     ├── 12_grouped_gemm/
     ├── 13_fused_moe_swiglu/
     ├── 14_token_embedding_layer/
-    └── 15_histogramming/
+    ├── 15_histogramming/
+    └── 16_layer_normalization/
 ```
 
-## 快速开始
+## Quick Start
 
 ```bash
-# 查看所有题目
-./leetgpu list
+# List all problems
+./cutu list
 
-# 只跑正确性测试（支持文件夹名、编号前缀或关键词模糊匹配）
-./leetgpu test 01
-./leetgpu test softmax
+# Run correctness tests only (supports folder name, numeric prefix, or keyword)
+./cutu test 01
+./cutu test softmax
 
-# 跑正确性测试 + Benchmark（默认 warmup=10, iters=50）
-./leetgpu run 01
-./leetgpu bench 01 --iters 100 --warmup 20
+# Run correctness tests + benchmarks (default: warmup=10, iters=50)
+./cutu run 01
+./cutu bench 01 --iters 100 --warmup 20
 
-# 每次迭代前清空 L2 Cache（测冷缓存带宽更真实）
-./leetgpu bench 01 --flush-l2
+# Filter benchmark cases by substring
+./cutu bench 03 --case 4096
 
-# 跳过正确性检查直接测性能
-./leetgpu bench 01 --no-check
+# Flush L2 cache before each iteration (measure cold-cache bandwidth)
+./cutu bench 01 --flush-l2
 
-# 传递额外 nvcc 编译参数（例如 --use_fast_math 或 -lineinfo）
-./leetgpu run 01 --nvcc-flag --use_fast_math
+# Skip correctness checks and run benchmarks directly
+./cutu bench 01 --no-check
 
-# 快速新建一道自定义题目模板
-./leetgpu new 09_rms_norm
+# Pass extra nvcc flags (e.g., --use_fast_math or --ptxas-options=-v)
+./cutu run 01 --nvcc-flag=--use_fast_math
 
-# 清理编译产物 (.build/)
-./leetgpu clean
+# Profile with Nsight Compute (outputs to .ncu/)
+./cutu ncu 03 --case 4096
+
+# Scaffold a new custom problem template
+./cutu new 17_rms_norm
+
+# Clean build artifacts (.build/)
+./cutu clean
 ```
 
-## 环境变量
+## Environment Variables
 
-- `LEETGPU_ARCH`: 手动指定编译架构（例如 `LEETGPU_ARCH=sm_90`），默认自动通过 `nvidia-smi` 检测当前 GPU 架构。
-- `CUDA_VISIBLE_DEVICES`: 指定使用的 GPU 编号。
+- `CUTU_ARCH`: Override the target CUDA architecture (e.g. `CUTU_ARCH=sm_90`). Defaults to auto-detection via `nvidia-smi`.
+- `CUTU_NCU`: Custom path to the `ncu` (Nsight Compute) binary.
+- `CUTU_NO_CUPTI`: Fall back to `cudaEventRecord` timing instead of CUPTI (set automatically during `ncu` runs).
+- `CUDA_VISIBLE_DEVICES`: Select which GPU device to use.

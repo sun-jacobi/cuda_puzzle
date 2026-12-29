@@ -1,7 +1,6 @@
 # 05. Reduction
 
 **Difficulty:** Medium  
-**Reference:** [LeetGPU - Reduction](https://leetgpu.com/challenges/reduction)
 
 ## Problem Description
 

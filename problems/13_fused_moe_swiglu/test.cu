@@ -85,11 +85,11 @@ static bool run_case(const std::string& name, int T, int D, int I, int E, int K,
     std::vector<float> h_ref(static_cast<size_t>(T) * D, 0.0f);
 
     float scale = 1.0f / std::sqrt(static_cast<float>(D));
-    leetgpu::fill_random(h_x, -1.0f, 1.0f, seed);
+    cutu::fill_random(h_x, -1.0f, 1.0f, seed);
     gen_routing(h_exp, h_rw, T, E, K, seed + 1);
-    leetgpu::fill_random(h_wg, -scale, scale, seed + 2);
-    leetgpu::fill_random(h_wu, -scale, scale, seed + 3);
-    leetgpu::fill_random(h_wd, -scale, scale, seed + 4);
+    cutu::fill_random(h_wg, -scale, scale, seed + 2);
+    cutu::fill_random(h_wu, -scale, scale, seed + 3);
+    cutu::fill_random(h_wd, -scale, scale, seed + 4);
 
     ref_moe_swiglu(h_x, h_rw, h_exp, h_wg, h_wu, h_wd, h_ref, T, D, I, E, K);
 
@@ -126,11 +126,11 @@ static bool run_case(const std::string& name, int T, int D, int I, int E, int K,
     CUDA_CHECK(cudaFree(d_wd));
     CUDA_CHECK(cudaFree(d_out));
 
-    return leetgpu::report_test(name, h_out.data(), h_ref.data(), h_out.size(), 1e-3f, 1e-3f);
+    return cutu::report_test(name, h_out.data(), h_ref.data(), h_out.size(), 1e-3f, 1e-3f);
 }
 
 static void run_bench_case(const std::string& name, int T, int D, int I, int E, int K,
-                           const leetgpu::RunConfig& cfg) {
+                           const cutu::RunConfig& cfg) {
     std::vector<float> h_x(static_cast<size_t>(T) * D);
     std::vector<float> h_rw(static_cast<size_t>(T) * K);
     std::vector<int> h_exp(static_cast<size_t>(T) * K);
@@ -139,11 +139,11 @@ static void run_bench_case(const std::string& name, int T, int D, int I, int E, 
     std::vector<float> h_wd(static_cast<size_t>(E) * I * D);
 
     float scale = 1.0f / std::sqrt(static_cast<float>(D));
-    leetgpu::fill_random(h_x, -1.0f, 1.0f, 1);
+    cutu::fill_random(h_x, -1.0f, 1.0f, 1);
     gen_routing(h_exp, h_rw, T, E, K, 2);
-    leetgpu::fill_random(h_wg, -scale, scale, 3);
-    leetgpu::fill_random(h_wu, -scale, scale, 4);
-    leetgpu::fill_random(h_wd, -scale, scale, 5);
+    cutu::fill_random(h_wg, -scale, scale, 3);
+    cutu::fill_random(h_wu, -scale, scale, 4);
+    cutu::fill_random(h_wd, -scale, scale, 5);
 
     float *d_x = nullptr, *d_rw = nullptr, *d_wg = nullptr, *d_wu = nullptr, *d_wd = nullptr, *d_out = nullptr;
     int* d_exp = nullptr;
@@ -164,7 +164,7 @@ static void run_bench_case(const std::string& name, int T, int D, int I, int E, 
 
     // 3 GEMMs per active (token, expert): gate, up, down -> 6 * T * K * D * I FLOPs
     double flops = 6.0 * static_cast<double>(T) * K * D * I;
-    leetgpu::run_benchmark(
+    cutu::run_benchmark(
         name,
         [&]() { solve(d_x, d_rw, d_exp, d_wg, d_wu, d_wd, d_out, T, D, I, E, K); },
         cfg, 0.0, flops);
@@ -179,8 +179,8 @@ static void run_bench_case(const std::string& name, int T, int D, int I, int E, 
 }
 
 int main(int argc, char** argv) {
-    auto cfg = leetgpu::parse_args(argc, argv);
-    leetgpu::print_device_info();
+    auto cfg = cutu::parse_args(argc, argv);
+    cutu::print_device_info();
 
     bool all_ok = true;
     if (cfg.run_test) {

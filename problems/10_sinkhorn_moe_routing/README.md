@@ -1,7 +1,6 @@
 # 10. Sinkhorn MoE Routing
 
 **Difficulty:** Medium  
-**Reference:** [LeetGPU - Sinkhorn MoE Routing](https://leetgpu.com/challenges/sinkhorn-moe-routing)
 
 ## Problem Description
 

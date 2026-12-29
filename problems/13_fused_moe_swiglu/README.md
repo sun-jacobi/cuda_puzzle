@@ -1,7 +1,6 @@
 # 13. Fused MoE SwiGLU Layer
 
 **Difficulty:** Hard  
-**Reference:** [LeetGPU - Fused MoE SwiGLU Layer](https://leetgpu.com/challenges)
 
 ## Problem Description
 

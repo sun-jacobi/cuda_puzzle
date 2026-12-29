@@ -1,7 +1,6 @@
 # 06. Softmax
 
 **Difficulty:** Medium  
-**Reference:** [LeetGPU - Softmax](https://leetgpu.com/challenges/softmax)
 
 ## Problem Description
 

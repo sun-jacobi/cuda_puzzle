@@ -37,7 +37,7 @@ static bool run_case(const std::string& name, int T, int E, int K, uint32_t seed
     std::vector<int> h_indices(static_cast<size_t>(T) * K, -1);
     std::vector<int> h_ref_indices(static_cast<size_t>(T) * K, -1);
 
-    leetgpu::fill_random(h_logits, -10.0f, 10.0f, seed);
+    cutu::fill_random(h_logits, -10.0f, 10.0f, seed);
     ref_topk_gating(h_logits, h_ref_weights, h_ref_indices, T, E, K);
 
     float *d_logits = nullptr, *d_weights = nullptr;
@@ -57,15 +57,15 @@ static bool run_case(const std::string& name, int T, int E, int K, uint32_t seed
     CUDA_CHECK(cudaFree(d_weights));
     CUDA_CHECK(cudaFree(d_indices));
 
-    bool ok_idx = leetgpu::report_test_int(name + " [indices]", h_indices.data(), h_ref_indices.data(), h_indices.size());
-    bool ok_w = leetgpu::report_test(name + " [weights]", h_weights.data(), h_ref_weights.data(), h_weights.size(), 1e-4f, 1e-5f);
+    bool ok_idx = cutu::report_test_int(name + " [indices]", h_indices.data(), h_ref_indices.data(), h_indices.size());
+    bool ok_w = cutu::report_test(name + " [weights]", h_weights.data(), h_ref_weights.data(), h_weights.size(), 1e-4f, 1e-5f);
     return ok_idx && ok_w;
 }
 
 static void run_bench_case(const std::string& name, int T, int E, int K,
-                           const leetgpu::RunConfig& cfg) {
+                           const cutu::RunConfig& cfg) {
     std::vector<float> h_logits(static_cast<size_t>(T) * E);
-    leetgpu::fill_random(h_logits, -5.0f, 5.0f, 42);
+    cutu::fill_random(h_logits, -5.0f, 5.0f, 42);
 
     float *d_logits = nullptr, *d_weights = nullptr;
     int* d_indices = nullptr;
@@ -76,7 +76,7 @@ static void run_bench_case(const std::string& name, int T, int E, int K,
 
     double bytes = sizeof(float) * static_cast<double>(T) * E +
                    (sizeof(float) + sizeof(int)) * static_cast<double>(T) * K;
-    leetgpu::run_benchmark(
+    cutu::run_benchmark(
         name, [&]() { solve(d_logits, d_weights, d_indices, T, E, K); }, cfg, bytes, 0.0);
 
     CUDA_CHECK(cudaFree(d_logits));
@@ -85,8 +85,8 @@ static void run_bench_case(const std::string& name, int T, int E, int K,
 }
 
 int main(int argc, char** argv) {
-    auto cfg = leetgpu::parse_args(argc, argv);
-    leetgpu::print_device_info();
+    auto cfg = cutu::parse_args(argc, argv);
+    cutu::print_device_info();
 
     bool all_ok = true;
     if (cfg.run_test) {

@@ -4,7 +4,7 @@ extern "C" void solve(const float* input, float* output, int N);
 
 static bool run_case(const std::string& name, int N, uint32_t seed) {
     std::vector<float> h_in(N), h_out(N, 0.0f), h_ref(N, 0.0f);
-    leetgpu::fill_random(h_in, -1.0f, 1.0f, seed);
+    cutu::fill_random(h_in, -1.0f, 1.0f, seed);
     double acc = 0.0;
     for (int i = 0; i < N; ++i) {
         acc += static_cast<double>(h_in[i]);
@@ -24,12 +24,12 @@ static bool run_case(const std::string& name, int N, uint32_t seed) {
     CUDA_CHECK(cudaFree(d_in));
     CUDA_CHECK(cudaFree(d_out));
 
-    return leetgpu::report_test(name, h_out.data(), h_ref.data(), N, 1e-3f, 1e-2f);
+    return cutu::report_test(name, h_out.data(), h_ref.data(), N, 1e-3f, 1e-2f);
 }
 
-static void run_bench_case(const std::string& name, int N, const leetgpu::RunConfig& cfg) {
+static void run_bench_case(const std::string& name, int N, const cutu::RunConfig& cfg) {
     std::vector<float> h_in(N);
-    leetgpu::fill_random(h_in, -1.0f, 1.0f, 42);
+    cutu::fill_random(h_in, -1.0f, 1.0f, 42);
 
     float *d_in = nullptr, *d_out = nullptr;
     CUDA_CHECK(cudaMalloc(&d_in, sizeof(float) * N));
@@ -37,15 +37,15 @@ static void run_bench_case(const std::string& name, int N, const leetgpu::RunCon
     CUDA_CHECK(cudaMemcpy(d_in, h_in.data(), sizeof(float) * N, cudaMemcpyHostToDevice));
 
     double bytes = 2.0 * sizeof(float) * static_cast<double>(N);
-    leetgpu::run_benchmark(name, [&]() { solve(d_in, d_out, N); }, cfg, bytes, 0.0);
+    cutu::run_benchmark(name, [&]() { solve(d_in, d_out, N); }, cfg, bytes, 0.0);
 
     CUDA_CHECK(cudaFree(d_in));
     CUDA_CHECK(cudaFree(d_out));
 }
 
 int main(int argc, char** argv) {
-    auto cfg = leetgpu::parse_args(argc, argv);
-    leetgpu::print_device_info();
+    auto cfg = cutu::parse_args(argc, argv);
+    cutu::print_device_info();
 
     bool all_ok = true;
     if (cfg.run_test) {

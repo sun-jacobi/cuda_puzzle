@@ -1,7 +1,6 @@
 # 12. Grouped GEMM
 
 **Difficulty:** Medium  
-**Reference:** [LeetGPU - Grouped GEMM](https://leetgpu.com/challenges)
 
 ## Problem Description
 

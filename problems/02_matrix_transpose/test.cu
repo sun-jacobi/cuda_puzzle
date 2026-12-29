@@ -5,7 +5,7 @@ extern "C" void solve(const float* input, float* output, int rows, int cols);
 static bool run_case(const std::string& name, int rows, int cols, uint32_t seed) {
     size_t n = static_cast<size_t>(rows) * cols;
     std::vector<float> h_in(n), h_out(n, 0.0f), h_ref(n);
-    leetgpu::fill_random(h_in, -10.0f, 10.0f, seed);
+    cutu::fill_random(h_in, -10.0f, 10.0f, seed);
     for (int r = 0; r < rows; ++r) {
         for (int c = 0; c < cols; ++c) {
             h_ref[static_cast<size_t>(c) * rows + r] = h_in[static_cast<size_t>(r) * cols + c];
@@ -25,14 +25,14 @@ static bool run_case(const std::string& name, int rows, int cols, uint32_t seed)
     CUDA_CHECK(cudaFree(d_in));
     CUDA_CHECK(cudaFree(d_out));
 
-    return leetgpu::report_test(name, h_out.data(), h_ref.data(), n, 1e-6f, 1e-6f);
+    return cutu::report_test(name, h_out.data(), h_ref.data(), n, 1e-6f, 1e-6f);
 }
 
 static void run_bench_case(const std::string& name, int rows, int cols,
-                           const leetgpu::RunConfig& cfg) {
+                           const cutu::RunConfig& cfg) {
     size_t n = static_cast<size_t>(rows) * cols;
     std::vector<float> h_in(n);
-    leetgpu::fill_random(h_in, -1.0f, 1.0f, 42);
+    cutu::fill_random(h_in, -1.0f, 1.0f, 42);
 
     float *d_in = nullptr, *d_out = nullptr;
     CUDA_CHECK(cudaMalloc(&d_in, sizeof(float) * n));
@@ -40,15 +40,15 @@ static void run_bench_case(const std::string& name, int rows, int cols,
     CUDA_CHECK(cudaMemcpy(d_in, h_in.data(), sizeof(float) * n, cudaMemcpyHostToDevice));
 
     double bytes = 2.0 * sizeof(float) * static_cast<double>(n);
-    leetgpu::run_benchmark(name, [&]() { solve(d_in, d_out, rows, cols); }, cfg, bytes, 0.0);
+    cutu::run_benchmark(name, [&]() { solve(d_in, d_out, rows, cols); }, cfg, bytes, 0.0);
 
     CUDA_CHECK(cudaFree(d_in));
     CUDA_CHECK(cudaFree(d_out));
 }
 
 int main(int argc, char** argv) {
-    auto cfg = leetgpu::parse_args(argc, argv);
-    leetgpu::print_device_info();
+    auto cfg = cutu::parse_args(argc, argv);
+    cutu::print_device_info();
 
     bool all_ok = true;
     if (cfg.run_test) {

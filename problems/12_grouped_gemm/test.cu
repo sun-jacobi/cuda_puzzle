@@ -35,8 +35,8 @@ static bool run_case(const std::string& name, const std::vector<int>& group_size
     std::vector<float> h_C(static_cast<size_t>(M_total) * N, 0.0f);
     std::vector<float> h_ref(static_cast<size_t>(M_total) * N, 0.0f);
 
-    leetgpu::fill_random(h_A, -1.0f, 1.0f, seed);
-    leetgpu::fill_random(h_B, -1.0f, 1.0f, seed + 100);
+    cutu::fill_random(h_A, -1.0f, 1.0f, seed);
+    cutu::fill_random(h_B, -1.0f, 1.0f, seed + 100);
     ref_grouped_gemm(h_A, h_B, h_ref, offsets, G, K, N);
 
     float *d_A = nullptr, *d_B = nullptr, *d_C = nullptr;
@@ -64,11 +64,11 @@ static bool run_case(const std::string& name, const std::vector<int>& group_size
     CUDA_CHECK(cudaFree(d_C));
     CUDA_CHECK(cudaFree(d_offsets));
 
-    return leetgpu::report_test(name, h_C.data(), h_ref.data(), h_C.size(), 1e-3f, 1e-3f);
+    return cutu::report_test(name, h_C.data(), h_ref.data(), h_C.size(), 1e-3f, 1e-3f);
 }
 
 static void run_bench_case(const std::string& name, int G, int M_total, int K, int N,
-                           const leetgpu::RunConfig& cfg) {
+                           const cutu::RunConfig& cfg) {
     // Non-uniform group sizes summing to M_total
     std::mt19937 gen(42);
     std::uniform_int_distribution<int> dist(0, G - 1);
@@ -79,8 +79,8 @@ static void run_bench_case(const std::string& name, int G, int M_total, int K, i
 
     std::vector<float> h_A(static_cast<size_t>(M_total) * K);
     std::vector<float> h_B(static_cast<size_t>(G) * K * N);
-    leetgpu::fill_random(h_A, -1.0f, 1.0f, 1);
-    leetgpu::fill_random(h_B, -1.0f, 1.0f, 2);
+    cutu::fill_random(h_A, -1.0f, 1.0f, 1);
+    cutu::fill_random(h_B, -1.0f, 1.0f, 2);
 
     float *d_A = nullptr, *d_B = nullptr, *d_C = nullptr;
     int* d_offsets = nullptr;
@@ -94,7 +94,7 @@ static void run_bench_case(const std::string& name, int G, int M_total, int K, i
     CUDA_CHECK(cudaMemcpy(d_offsets, offsets.data(), sizeof(int) * (G + 1), cudaMemcpyHostToDevice));
 
     double flops = 2.0 * static_cast<double>(M_total) * K * N;
-    leetgpu::run_benchmark(
+    cutu::run_benchmark(
         name, [&]() { solve(d_A, d_B, d_C, d_offsets, G, K, N); }, cfg, 0.0, flops);
 
     CUDA_CHECK(cudaFree(d_A));
@@ -104,8 +104,8 @@ static void run_bench_case(const std::string& name, int G, int M_total, int K, i
 }
 
 int main(int argc, char** argv) {
-    auto cfg = leetgpu::parse_args(argc, argv);
-    leetgpu::print_device_info();
+    auto cfg = cutu::parse_args(argc, argv);
+    cutu::print_device_info();
 
     bool all_ok = true;
     if (cfg.run_test) {

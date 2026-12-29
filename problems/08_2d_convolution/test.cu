@@ -12,8 +12,8 @@ static bool run_case(const std::string& name, int H, int W, int KH, int KW, uint
     std::vector<float> h_out(static_cast<size_t>(OH) * OW, 0.0f);
     std::vector<float> h_ref(static_cast<size_t>(OH) * OW, 0.0f);
 
-    leetgpu::fill_random(h_in, -2.0f, 2.0f, seed);
-    leetgpu::fill_random(h_ker, -1.0f, 1.0f, seed + 55);
+    cutu::fill_random(h_in, -2.0f, 2.0f, seed);
+    cutu::fill_random(h_ker, -1.0f, 1.0f, seed + 55);
 
     for (int r = 0; r < OH; ++r) {
         for (int c = 0; c < OW; ++c) {
@@ -44,17 +44,17 @@ static bool run_case(const std::string& name, int H, int W, int KH, int KW, uint
     CUDA_CHECK(cudaFree(d_ker));
     CUDA_CHECK(cudaFree(d_out));
 
-    return leetgpu::report_test(name, h_out.data(), h_ref.data(), h_out.size(), 1e-3f, 1e-3f);
+    return cutu::report_test(name, h_out.data(), h_ref.data(), h_out.size(), 1e-3f, 1e-3f);
 }
 
 static void run_bench_case(const std::string& name, int H, int W, int KH, int KW,
-                           const leetgpu::RunConfig& cfg) {
+                           const cutu::RunConfig& cfg) {
     int OH = H - KH + 1;
     int OW = W - KW + 1;
     std::vector<float> h_in(static_cast<size_t>(H) * W);
     std::vector<float> h_ker(static_cast<size_t>(KH) * KW);
-    leetgpu::fill_random(h_in, -1.0f, 1.0f, 1);
-    leetgpu::fill_random(h_ker, -1.0f, 1.0f, 2);
+    cutu::fill_random(h_in, -1.0f, 1.0f, 1);
+    cutu::fill_random(h_ker, -1.0f, 1.0f, 2);
 
     float *d_in = nullptr, *d_ker = nullptr, *d_out = nullptr;
     CUDA_CHECK(cudaMalloc(&d_in, sizeof(float) * h_in.size()));
@@ -65,7 +65,7 @@ static void run_bench_case(const std::string& name, int H, int W, int KH, int KW
 
     double flops = 2.0 * static_cast<double>(OH) * OW * KH * KW;
     double bytes = sizeof(float) * static_cast<double>(H * W + KH * KW + OH * OW);
-    leetgpu::run_benchmark(
+    cutu::run_benchmark(
         name, [&]() { solve(d_in, d_ker, d_out, H, W, KH, KW); }, cfg, bytes, flops);
 
     CUDA_CHECK(cudaFree(d_in));
@@ -74,8 +74,8 @@ static void run_bench_case(const std::string& name, int H, int W, int KH, int KW
 }
 
 int main(int argc, char** argv) {
-    auto cfg = leetgpu::parse_args(argc, argv);
-    leetgpu::print_device_info();
+    auto cfg = cutu::parse_args(argc, argv);
+    cutu::print_device_info();
 
     bool all_ok = true;
     if (cfg.run_test) {

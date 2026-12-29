@@ -1,7 +1,6 @@
 # 04. 1D Convolution
 
 **Difficulty:** Easy  
-**Reference:** [LeetGPU - 1D Convolution](https://leetgpu.com/challenges/1d-convolution)
 
 ## Problem Description
 

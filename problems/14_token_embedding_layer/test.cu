@@ -98,7 +98,7 @@ static bool run_example1() {
     CUDA_CHECK(cudaFree(d_beta));
     CUDA_CHECK(cudaFree(d_out));
 
-    return leetgpu::report_test("Example 1 (B=1,T=2,V=3,P=2,D=4)", h_out.data(), h_ref.data(), h_out.size(), 1e-4f, 1e-4f);
+    return cutu::report_test("Example 1 (B=1,T=2,V=3,P=2,D=4)", h_out.data(), h_ref.data(), h_out.size(), 1e-4f, 1e-4f);
 }
 
 static bool run_case(const std::string& name, int B, int T, int V, int P, int D, uint32_t seed) {
@@ -118,10 +118,10 @@ static bool run_case(const std::string& name, int B, int T, int V, int P, int D,
     std::vector<float> h_out(static_cast<size_t>(B) * T * D, 0.0f);
     std::vector<float> h_ref(static_cast<size_t>(B) * T * D, 0.0f);
 
-    leetgpu::fill_random(h_tok_emb, -2.0f, 2.0f, seed + 1);
-    leetgpu::fill_random(h_pos_emb, -1.0f, 1.0f, seed + 2);
-    leetgpu::fill_random(h_gamma, 0.5f, 1.5f, seed + 3);
-    leetgpu::fill_random(h_beta, -0.5f, 0.5f, seed + 4);
+    cutu::fill_random(h_tok_emb, -2.0f, 2.0f, seed + 1);
+    cutu::fill_random(h_pos_emb, -1.0f, 1.0f, seed + 2);
+    cutu::fill_random(h_gamma, 0.5f, 1.5f, seed + 3);
+    cutu::fill_random(h_beta, -0.5f, 0.5f, seed + 4);
 
     ref_token_embedding(h_tok_ids, h_pos_ids, h_tok_emb, h_pos_emb, h_gamma, h_beta, h_ref, B, T, D, eps);
 
@@ -156,11 +156,11 @@ static bool run_case(const std::string& name, int B, int T, int V, int P, int D,
     CUDA_CHECK(cudaFree(d_beta));
     CUDA_CHECK(cudaFree(d_out));
 
-    return leetgpu::report_test(name, h_out.data(), h_ref.data(), h_out.size(), 1e-4f, 1e-4f);
+    return cutu::report_test(name, h_out.data(), h_ref.data(), h_out.size(), 1e-4f, 1e-4f);
 }
 
 static void run_bench_case(const std::string& name, int B, int T, int V, int P, int D,
-                           const leetgpu::RunConfig& cfg) {
+                           const cutu::RunConfig& cfg) {
     float eps = 1e-5f;
     std::mt19937 gen(42);
     std::uniform_int_distribution<int> tok_dist(0, V - 1);
@@ -174,10 +174,10 @@ static void run_bench_case(const std::string& name, int B, int T, int V, int P, 
     std::vector<float> h_tok_emb(static_cast<size_t>(V) * D);
     std::vector<float> h_pos_emb(static_cast<size_t>(P) * D);
     std::vector<float> h_gamma(D), h_beta(D);
-    leetgpu::fill_random(h_tok_emb, -1.0f, 1.0f, 1);
-    leetgpu::fill_random(h_pos_emb, -1.0f, 1.0f, 2);
-    leetgpu::fill_random(h_gamma, 0.5f, 1.5f, 3);
-    leetgpu::fill_random(h_beta, -0.5f, 0.5f, 4);
+    cutu::fill_random(h_tok_emb, -1.0f, 1.0f, 1);
+    cutu::fill_random(h_pos_emb, -1.0f, 1.0f, 2);
+    cutu::fill_random(h_gamma, 0.5f, 1.5f, 3);
+    cutu::fill_random(h_beta, -0.5f, 0.5f, 4);
 
     int *d_tok_ids = nullptr, *d_pos_ids = nullptr;
     float *d_tok_emb = nullptr, *d_pos_emb = nullptr, *d_gamma = nullptr, *d_beta = nullptr, *d_out = nullptr;
@@ -199,7 +199,7 @@ static void run_bench_case(const std::string& name, int B, int T, int V, int P, 
 
     // Minimum traffic: read token_emb rows (B*T*D) + read pos_emb rows (T*D) + write output (B*T*D)
     double bytes = sizeof(float) * (2.0 * static_cast<double>(out_n) + static_cast<double>(T) * D);
-    leetgpu::run_benchmark(
+    cutu::run_benchmark(
         name,
         [&]() { solve(d_tok_ids, d_pos_ids, d_tok_emb, d_pos_emb, d_gamma, d_beta, d_out, B, T, V, P, D, eps); },
         cfg, bytes, 0.0);
@@ -214,8 +214,8 @@ static void run_bench_case(const std::string& name, int B, int T, int V, int P, 
 }
 
 int main(int argc, char** argv) {
-    auto cfg = leetgpu::parse_args(argc, argv);
-    leetgpu::print_device_info();
+    auto cfg = cutu::parse_args(argc, argv);
+    cutu::print_device_info();
 
     bool all_ok = true;
     if (cfg.run_test) {
@@ -236,7 +236,7 @@ int main(int argc, char** argv) {
     if (cfg.run_bench) {
         printf("\n=== Benchmarks (Token Embedding Layer) ===\n");
         run_bench_case("B=16, T=256, V=30000, P=2048, D=768", 16, 256, 30000, 2048, 768, cfg);
-        run_bench_case("B=32, T=512, V=30000, P=2048, D=768 (LeetGPU)", 32, 512, 30000, 2048, 768, cfg);
+        run_bench_case("B=32, T=512, V=30000, P=2048, D=768 (cutu)", 32, 512, 30000, 2048, 768, cfg);
     }
     return EXIT_SUCCESS;
 }

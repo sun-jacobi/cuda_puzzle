@@ -1,7 +1,6 @@
 # 14. Token Embedding Layer
 
 **Difficulty:** Medium  
-**Reference:** [LeetGPU - Token Embedding Layer](https://leetgpu.com/challenges/token-embedding-layer)
 
 ## Problem Description
 

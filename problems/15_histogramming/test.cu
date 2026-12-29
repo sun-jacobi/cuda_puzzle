@@ -21,7 +21,7 @@ static bool run_explicit_case(const std::string& name, const std::vector<int>& h
     CUDA_CHECK(cudaFree(d_in));
     CUDA_CHECK(cudaFree(d_hist));
 
-    return leetgpu::report_test_int(name, h_out.data(), h_ref.data(), num_bins);
+    return cutu::report_test_int(name, h_out.data(), h_ref.data(), num_bins);
 }
 
 static bool run_random_case(const std::string& name, int N, int num_bins, uint32_t seed,
@@ -38,7 +38,7 @@ static bool run_random_case(const std::string& name, int N, int num_bins, uint32
 }
 
 static void run_bench_case(const std::string& name, int N, int num_bins,
-                           const leetgpu::RunConfig& cfg) {
+                           const cutu::RunConfig& cfg) {
     std::vector<int> h_in(N);
     std::mt19937 gen(42);
     std::uniform_int_distribution<int> dist(0, num_bins - 1);
@@ -50,7 +50,7 @@ static void run_bench_case(const std::string& name, int N, int num_bins,
     CUDA_CHECK(cudaMemcpy(d_in, h_in.data(), sizeof(int) * N, cudaMemcpyHostToDevice));
 
     double bytes = sizeof(int) * static_cast<double>(N);
-    leetgpu::run_benchmark(
+    cutu::run_benchmark(
         name, [&]() { solve(d_in, d_hist, N, num_bins); }, cfg, bytes, 0.0);
 
     CUDA_CHECK(cudaFree(d_in));
@@ -58,8 +58,8 @@ static void run_bench_case(const std::string& name, int N, int num_bins,
 }
 
 int main(int argc, char** argv) {
-    auto cfg = leetgpu::parse_args(argc, argv);
-    leetgpu::print_device_info();
+    auto cfg = cutu::parse_args(argc, argv);
+    cutu::print_device_info();
 
     bool all_ok = true;
     if (cfg.run_test) {
@@ -80,7 +80,7 @@ int main(int argc, char** argv) {
     if (cfg.run_bench) {
         printf("\n=== Benchmarks (Histogramming) ===\n");
         run_bench_case("N=10M, bins=256", 10000000, 256, cfg);
-        run_bench_case("N=50M, bins=256 (LeetGPU)", 50000000, 256, cfg);
+        run_bench_case("N=50M, bins=256 (cutu)", 50000000, 256, cfg);
         run_bench_case("N=50M, bins=1024", 50000000, 1024, cfg);
     }
     return EXIT_SUCCESS;

@@ -57,7 +57,7 @@ static void ref_sinkhorn(const std::vector<float>& logits, std::vector<float>& o
 static bool run_case(const std::string& name, int T, int E, int n_iters, uint32_t seed) {
     size_t n = static_cast<size_t>(T) * E;
     std::vector<float> h_logits(n), h_out(n, 0.0f), h_ref(n, 0.0f);
-    leetgpu::fill_random(h_logits, -10.0f, 10.0f, seed);
+    cutu::fill_random(h_logits, -10.0f, 10.0f, seed);
     ref_sinkhorn(h_logits, h_ref, T, E, n_iters);
 
     float *d_logits = nullptr, *d_out = nullptr;
@@ -76,14 +76,14 @@ static bool run_case(const std::string& name, int T, int E, int n_iters, uint32_
     CUDA_CHECK(cudaFree(d_logits));
     CUDA_CHECK(cudaFree(d_out));
 
-    return leetgpu::report_test(name, h_out.data(), h_ref.data(), n, 1e-3f, 1e-4f);
+    return cutu::report_test(name, h_out.data(), h_ref.data(), n, 1e-3f, 1e-4f);
 }
 
 static void run_bench_case(const std::string& name, int T, int E, int n_iters,
-                           const leetgpu::RunConfig& cfg) {
+                           const cutu::RunConfig& cfg) {
     size_t n = static_cast<size_t>(T) * E;
     std::vector<float> h_logits(n);
-    leetgpu::fill_random(h_logits, -10.0f, 10.0f, 42);
+    cutu::fill_random(h_logits, -10.0f, 10.0f, 42);
 
     float *d_logits = nullptr, *d_out = nullptr;
     CUDA_CHECK(cudaMalloc(&d_logits, sizeof(float) * n));
@@ -92,7 +92,7 @@ static void run_bench_case(const std::string& name, int T, int E, int n_iters,
 
     // Minimum traffic per iteration if reading K + final write: ~2 * T * E * 4B
     double bytes = 2.0 * sizeof(float) * static_cast<double>(n);
-    leetgpu::run_benchmark(
+    cutu::run_benchmark(
         name, [&]() { solve(d_logits, d_out, T, E, n_iters); }, cfg, bytes, 0.0);
 
     CUDA_CHECK(cudaFree(d_logits));
@@ -100,8 +100,8 @@ static void run_bench_case(const std::string& name, int T, int E, int n_iters,
 }
 
 int main(int argc, char** argv) {
-    auto cfg = leetgpu::parse_args(argc, argv);
-    leetgpu::print_device_info();
+    auto cfg = cutu::parse_args(argc, argv);
+    cutu::print_device_info();
 
     bool all_ok = true;
     if (cfg.run_test) {
@@ -122,7 +122,7 @@ int main(int argc, char** argv) {
     if (cfg.run_bench) {
         printf("\n=== Benchmarks (Sinkhorn MoE Routing) ===\n");
         run_bench_case("T=65536, E=64, iters=20", 65536, 64, 20, cfg);
-        run_bench_case("T=524288, E=128, iters=20 (LeetGPU)", 524288, 128, 20, cfg);
+        run_bench_case("T=524288, E=128, iters=20 (cutu)", 524288, 128, 20, cfg);
     }
     return EXIT_SUCCESS;
 }

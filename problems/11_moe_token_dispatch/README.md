@@ -1,7 +1,6 @@
 # 11. MoE Token Dispatch
 
 **Difficulty:** Medium  
-**Reference:** [LeetGPU - MoE Token Dispatch](https://leetgpu.com/challenges/moe-token-dispatch)
 
 ## Problem Description
 

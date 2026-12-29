@@ -1,7 +1,6 @@
 # 07. Prefix Sum (Inclusive Scan)
 
 **Difficulty:** Medium  
-**Reference:** [LeetGPU - Prefix Sum](https://leetgpu.com/challenges/prefix-sum)
 
 ## Problem Description
 
