@@ -7,6 +7,7 @@ __host__ __device__ F ceil_div(T a, F b) {
 
 
 __device__ __forceinline__ float warp_reduce(float value) {
+    #pragma unroll
     for (int s = 1; s <= 16; s = s << 1)
         value += __shfl_xor_sync(0xFFFFFFFF, value, s);
     return value;
@@ -44,14 +45,14 @@ __global__ void layernorm(const float* __restrict__ input,
     int stride = gridDim.x;
     const float inv_C = 1.0f / static_cast<float>(C);
 
-    __shared__ float mu;
-    __shared__ float sigma;
+    __shared__ float shared_mu;
+    __shared__ float shared_d;
 
     constexpr int K = 16;
     
     for (int i = bid; i < N; i += stride) { 
         float tmp_mu = 0.0f;
-        float accum[16] = {0.0f};
+        float accum[16];
 
         #pragma unroll
         for (int k = 0; k < K; k++) {
@@ -71,10 +72,11 @@ __global__ void layernorm(const float* __restrict__ input,
         tmp_mu = block_reduce(tmp_mu);
             
         if (tid == 0) {
-            mu = tmp_mu * inv_C; 
+            shared_mu = tmp_mu * inv_C; 
         }
         __syncthreads();
         
+        const float mu = shared_mu;
         float tmp_sigma = 0.0f;
 
         #pragma unroll
@@ -86,11 +88,11 @@ __global__ void layernorm(const float* __restrict__ input,
         }
         tmp_sigma = block_reduce(tmp_sigma);
         if (tid == 0) {
-            sigma = tmp_sigma * inv_C;
+            shared_d = rsqrtf(tmp_sigma * inv_C + eps);
         }
         __syncthreads();
         
-        const float d = rsqrtf(sigma + eps);
+        const float d = shared_d;
 
         #pragma unroll
         for (int k = 0; k < K; k++) {
